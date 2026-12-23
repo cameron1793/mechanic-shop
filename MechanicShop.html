@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Mechanic Shop - Customers & Invoices</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:Segoe UI,Arial,sans-serif;background:#f2f4f7;color:#222}
+header{background:#1f2d3d;color:#fff;padding:12px 20px;display:flex;align-items:center;gap:20px}
+header h1{font-size:20px;margin:0;flex:1}
+nav button{background:none;border:0;color:#cfd8e3;font-size:15px;padding:8px 14px;cursor:pointer;border-radius:6px}
+nav button.active,nav button:hover{background:#34495e;color:#fff}
+main{max-width:1100px;margin:20px auto;padding:0 16px}
+.card{background:#fff;border-radius:10px;padding:18px;margin-bottom:18px;box-shadow:0 1px 3px rgba(0,0,0,.1)}
+h2{margin-top:0;font-size:18px}
+label{display:block;font-size:13px;color:#555;margin-bottom:3px}
+input,select,textarea{width:100%;padding:8px;border:1px solid #c8ced6;border-radius:6px;font-size:14px;font-family:inherit}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+button.btn{background:#2d7be5;color:#fff;border:0;padding:9px 16px;border-radius:6px;font-size:14px;cursor:pointer}
+button.btn:hover{background:#1f65c4}
+button.gray{background:#7b8794}button.red{background:#d64545}button.green{background:#2f9e5b}
+button.small{padding:5px 10px;font-size:13px}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:8px;border-bottom:1px solid #e3e7ec;font-size:14px}
+th{background:#f7f9fb}
+td input{padding:6px}
+.right{text-align:right}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.totals{margin-left:auto;width:300px}.totals td{border:0;padding:4px 8px}
+.totals tr.grand td{font-size:18px;font-weight:bold;border-top:2px solid #333}
+.hidden{display:none}
+.muted{color:#888;font-size:13px}
+.badge{padding:2px 8px;border-radius:10px;font-size:12px;color:#fff}
+.paid{background:#2f9e5b}.unpaid{background:#d68a1e}
+/* printable invoice */
+#printArea{display:none}
+@media print{
+  body{background:#fff}
+  header,main{display:none!important}
+  #printArea{display:block;padding:10px 30px;font-size:14px}
+}
+.inv-head{display:flex;justify-content:space-between;border-bottom:3px solid #1f2d3d;padding-bottom:10px;margin-bottom:16px}
+.inv-head h1{margin:0;font-size:28px}
+.inv-box{display:flex;gap:30px;margin-bottom:18px}
+.inv-box div{flex:1}
+.inv-box h3{margin:0 0 4px;font-size:13px;text-transform:uppercase;color:#666}
+</style>
+</head>
+<body>
+<header>
+  <h1>🔧 Mechanic Shop</h1>
+  <nav>
+    <button data-tab="customers" class="active">Customers</button>
+    <button data-tab="invoices">Invoices</button>
+    <button data-tab="editor">New Invoice</button>
+    <button data-tab="settings">Settings & Backup</button>
+  </nav>
+</header>
+
+<main>
+<!-- CUSTOMERS -->
+<section id="tab-customers">
+  <div class="card">
+    <h2 id="custFormTitle">Add Customer</h2>
+    <input type="hidden" id="c_id">
+    <div class="grid">
+      <div><label>Name *</label><input id="c_name"></div>
+      <div><label>Phone</label><input id="c_phone"></div>
+      <div><label>Email</label><input id="c_email"></div>
+      <div><label>Address</label><input id="c_address"></div>
+      <div><label>Vehicle Year</label><input id="c_year"></div>
+      <div><label>Make</label><input id="c_make"></div>
+      <div><label>Model</label><input id="c_model"></div>
+      <div><label>License Plate</label><input id="c_plate"></div>
+      <div><label>VIN</label><input id="c_vin"></div>
+    </div>
+    <div style="margin-top:10px"><label>Notes</label><textarea id="c_notes" rows="2"></textarea></div>
+    <div class="row" style="margin-top:12px">
+      <button class="btn green" onclick="saveCustomer()">Save Customer</button>
+      <button class="btn gray" onclick="clearCustomerForm()">Clear</button>
+    </div>
+  </div>
+  <div class="card">
+    <div class="row" style="margin-bottom:10px"><h2 style="margin:0;flex:1">Customer List</h2>
+      <input id="custSearch" placeholder="Search name, phone, plate, vehicle…" style="max-width:320px" oninput="renderCustomers()"></div>
+    <table><thead><tr><th>Name</th><th>Phone</th><th>Vehicle</th><th>Plate</th><th></th></tr></thead>
+    <tbody id="custTable"></tbody></table>
+  </div>
+</section>
+
+<!-- INVOICES LIST -->
+<section id="tab-invoices" class="hidden">
+  <div class="card">
+    <div class="row" style="margin-bottom:10px"><h2 style="margin:0;flex:1">Invoices</h2>
+      <select id="invFilter" style="max-width:170px" onchange="renderInvoices()"><option value="">All invoices</option><option value="Unpaid">Pending (unpaid)</option><option value="Paid">Paid</option></select>
+      <input id="invSearch" placeholder="Search…" style="max-width:280px" oninput="renderInvoices()"></div>
+    <div id="invSummary" class="muted" style="margin-bottom:8px"></div>
+    <table><thead><tr><th>#</th><th>Date</th><th>Customer</th><th>Vehicle</th><th class="right">Total</th><th>Status</th><th></th></tr></thead>
+    <tbody id="invTable"></tbody></table>
+  </div>
+</section>
+
+<!-- INVOICE EDITOR -->
+<section id="tab-editor" class="hidden">
+  <div class="card">
+    <h2 id="invFormTitle">New Invoice</h2>
+    <input type="hidden" id="i_id">
+    <div class="grid">
+      <div><label>Customer *</label><select id="i_customer" onchange="fillVehicle()"></select></div>
+      <div><label>Invoice #</label><input id="i_number"></div>
+      <div><label>Date</label><input type="date" id="i_date"></div>
+      <div><label>Vehicle</label><input id="i_vehicle"></div>
+      <div><label>License Plate</label><input id="i_plate"></div>
+      <div><label>Mileage</label><input id="i_mileage"></div>
+      <div><label>Status</label><select id="i_status"><option>Unpaid</option><option>Paid</option></select></div>
+    </div>
+    <div style="margin-top:10px"><label>Work Performed / Description</label><textarea id="i_desc" rows="3"></textarea></div>
+  </div>
+
+  <div class="card">
+    <h2>Parts</h2>
+    <table><thead><tr><th style="width:45%">Part / Description</th><th style="width:15%">Part #</th><th style="width:10%">Qty</th><th style="width:13%">Unit Price</th><th class="right" style="width:12%">Line Total</th><th></th></tr></thead>
+    <tbody id="partsTable"></tbody></table>
+    <button class="btn small" style="margin-top:10px" onclick="addPart()">+ Add Part</button>
+  </div>
+
+  <div class="card">
+    <h2>Labor</h2>
+    <div class="grid">
+      <div><label>Labor Description</label><input id="i_laborDesc" placeholder="e.g. Brake job"></div>
+      <div><label>Hours</label><input type="number" step="0.1" min="0" id="i_hours" oninput="calcTotals()"></div>
+      <div><label>Labor Total ($)</label><input type="number" step="0.01" min="0" id="i_laborTotal" oninput="calcTotals()"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="grid" style="max-width:500px">
+      <div><label>Tax on parts (%)</label><input type="number" step="0.01" id="i_tax" oninput="calcTotals()"></div>
+      <div><label>Shop supplies / misc ($)</label><input type="number" step="0.01" id="i_misc" oninput="calcTotals()"></div>
+    </div>
+    <table class="totals" style="margin-top:12px">
+      <tr><td>Parts</td><td class="right" id="t_parts">$0.00</td></tr>
+      <tr><td>Labor</td><td class="right" id="t_labor">$0.00</td></tr>
+      <tr><td>Misc</td><td class="right" id="t_misc">$0.00</td></tr>
+      <tr><td>Tax</td><td class="right" id="t_tax">$0.00</td></tr>
+      <tr class="grand"><td>Total</td><td class="right" id="t_total">$0.00</td></tr>
+    </table>
+    <div class="row" style="margin-top:14px">
+      <button class="btn green" onclick="saveInvoice()">Save Invoice</button>
+      <button class="btn" onclick="saveInvoice(true)">Save & Print</button>
+      <button class="btn gray" onclick="newInvoice()">Clear</button>
+    </div>
+  </div>
+</section>
+
+<!-- SETTINGS -->
+<section id="tab-settings" class="hidden">
+  <div class="card">
+    <h2>Business Info (shown on invoices)</h2>
+    <p id="setupNote" class="hidden" style="background:#fff4d6;border:1px solid #e8c766;padding:10px;border-radius:6px">👋 Welcome! Enter your business name and phone number below, then click <b>Save Settings</b>. This is what prints at the top of your invoices.</p>
+    <div class="grid">
+      <div><label>Business Name</label><input id="s_name"></div>
+      <div><label>Phone</label><input id="s_phone"></div>
+      <div><label>Email</label><input id="s_email"></div>
+      <div><label>Address</label><input id="s_address"></div>
+      <div><label>Default Parts Tax (%)</label><input type="number" id="s_tax"></div>
+    </div>
+    <div style="margin-top:10px"><label>Invoice footer note</label><input id="s_footer" placeholder="Thank you for your business!"></div>
+    <button class="btn green" style="margin-top:12px" onclick="saveSettings()">Save Settings</button>
+  </div>
+  <div class="card">
+    <h2>Backup</h2>
+    <p class="muted">Your data is saved inside this browser on this computer. Export a backup file regularly so you never lose it.</p>
+    <div class="row">
+      <button class="btn" onclick="exportData()">Export Backup</button>
+      <label class="btn gray" style="color:#fff;margin:0;cursor:pointer">Import Backup<input type="file" accept=".json" class="hidden" onchange="importData(this)"></label>
+    </div>
+  </div>
+</section>
+</main>
+
+<div id="printArea"></div>
+<div id="history" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,.5);overflow:auto;padding:30px 10px;z-index:9" onclick="if(event.target===this)this.classList.add('hidden')">
+  <div style="background:#fff;max-width:950px;margin:auto;border-radius:10px;padding:20px 30px">
+    <div class="row" style="margin-bottom:10px"><h2 style="margin:0;flex:1" id="hTitle"></h2>
+      <button class="btn small" onclick="printHistory()">Print History</button>
+      <button class="btn small green" id="hNew">New Invoice</button>
+      <button class="btn small gray" onclick="$('history').classList.add('hidden')">Close</button></div>
+    <div id="hInfo" class="muted" style="margin-bottom:10px"></div>
+    <div id="hBody"></div>
+  </div>
+</div>
+<div id="viewer" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,.5);overflow:auto;padding:30px 10px;z-index:10" onclick="if(event.target===this)closeViewer()">
+  <div style="background:#fff;max-width:850px;margin:auto;border-radius:10px;padding:20px 30px">
+    <div class="row" style="justify-content:flex-end;margin-bottom:10px">
+      <button class="btn small green" id="vPaid">Mark Paid</button>
+      <button class="btn small" id="vPrint">Print</button>
+      <button class="btn small" id="vEdit">Edit</button>
+      <button class="btn small gray" onclick="closeViewer()">Close</button>
+    </div>
+    <div id="viewBody"></div>
+  </div>
+</div>
+
+<script>
+const KEY='mechanicShopData';
+let db=JSON.parse(localStorage.getItem(KEY)||'null')||{customers:[],invoices:[],settings:{name:'',phone:'',rate:80,tax:0,footer:'Thank you for your business!'},nextInv:1001};
+const save=()=>localStorage.setItem(KEY,JSON.stringify(db));
+const $=id=>document.getElementById(id);
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+const money=n=>'$'+(Number(n)||0).toFixed(2);
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const vehicleOf=c=>[c.year,c.make,c.model].filter(Boolean).join(' ');
+
+// tabs
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
+  if(b.dataset.tab==='editor') newInvoice(); else showTab(b.dataset.tab);
+});
+function showTab(t){
+  document.querySelectorAll('main>section').forEach(s=>s.classList.add('hidden'));
+  $('tab-'+t).classList.remove('hidden');
+  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.dataset.tab===t));
+  if(t==='customers')renderCustomers(); if(t==='invoices')renderInvoices(); if(t==='settings')loadSettings();
+}
+
+// customers
+const cf=['name','phone','email','address','year','make','model','plate','vin','notes'];
+function saveCustomer(){
+  const c={id:$('c_id').value||uid()}; cf.forEach(f=>c[f]=$('c_'+f).value.trim());
+  if(!c.name)return alert('Please enter a name.');
+  const i=db.customers.findIndex(x=>x.id===c.id); i>=0?db.customers[i]=c:db.customers.push(c);
+  save(); clearCustomerForm(); renderCustomers();
+}
+function clearCustomerForm(){ $('c_id').value=''; cf.forEach(f=>$('c_'+f).value=''); $('custFormTitle').textContent='Add Customer'; }
+function editCustomer(id){ const c=db.customers.find(x=>x.id===id); $('c_id').value=c.id; cf.forEach(f=>$('c_'+f).value=c[f]||''); $('custFormTitle').textContent='Edit Customer'; scrollTo(0,0); }
+function deleteCustomer(id){ if(!confirm('Delete this customer? (Their invoices are kept.)'))return; db.customers=db.customers.filter(x=>x.id!==id); save(); renderCustomers(); }
+function renderCustomers(){
+  const q=$('custSearch').value.toLowerCase();
+  const list=db.customers.filter(c=>JSON.stringify(c).toLowerCase().includes(q)).sort((a,b)=>a.name.localeCompare(b.name));
+  $('custTable').innerHTML=list.map(c=>`<tr><td><b>${esc(c.name)}</b></td><td>${esc(c.phone)}</td><td>${esc(vehicleOf(c))}</td><td>${esc(c.plate)}</td>
+   <td class="right"><button class="btn small gray" onclick="showHistory('${c.id}')">History (${db.invoices.filter(v=>v.customerId===c.id).length})</button> <button class="btn small green" onclick="newInvoice('${c.id}')">Invoice</button> <button class="btn small" onclick="editCustomer('${c.id}')">Edit</button> <button class="btn small red" onclick="deleteCustomer('${c.id}')">Delete</button></td></tr>`).join('')||'<tr><td colspan=5 class="muted">No customers yet.</td></tr>';
+}
+
+// invoices
+function fillCustomerSelect(sel){ $('i_customer').innerHTML='<option value="">-- choose customer --</option>'+db.customers.slice().sort((a,b)=>a.name.localeCompare(b.name)).map(c=>`<option value="${c.id}">${esc(c.name)}${c.plate?' ('+esc(c.plate)+')':''}</option>`).join(''); $('i_customer').value=sel||''; }
+function fillVehicle(){ const c=db.customers.find(x=>x.id===$('i_customer').value); if(c){$('i_vehicle').value=vehicleOf(c);$('i_plate').value=c.plate||'';} }
+function partRow(p={}){
+  const tr=document.createElement('tr');
+  tr.innerHTML=`<td><input class="p_desc" value="${esc(p.desc)}"></td><td><input class="p_num" value="${esc(p.num)}"></td><td><input class="p_qty" type="number" min="0" step="1" value="${p.qty??1}"></td><td><input class="p_price" type="number" min="0" step="0.01" value="${p.price??''}"></td><td class="right p_total">$0.00</td><td><button class="btn small red" title="Remove">✕</button></td>`;
+  tr.querySelectorAll('input').forEach(i=>i.oninput=calcTotals);
+  tr.querySelector('button').onclick=()=>{tr.remove();calcTotals();};
+  $('partsTable').appendChild(tr);
+}
+function addPart(){partRow();calcTotals();}
+function getParts(){ return [...$('partsTable').rows].map(r=>({desc:r.querySelector('.p_desc').value.trim(),num:r.querySelector('.p_num').value.trim(),qty:+r.querySelector('.p_qty').value||0,price:+r.querySelector('.p_price').value||0})).filter(p=>p.desc||p.price); }
+function totals(inv){
+  const parts=inv.parts.reduce((s,p)=>s+p.qty*p.price,0), labor=inv.laborTotal??(inv.hours*(inv.rate||0)), tax=parts*inv.tax/100;
+  return {parts,labor,misc:inv.misc,tax,total:parts+labor+inv.misc+tax};
+}
+function readInvoice(){
+  return {id:$('i_id').value||uid(),customerId:$('i_customer').value,number:$('i_number').value.trim(),date:$('i_date').value,vehicle:$('i_vehicle').value.trim(),plate:$('i_plate').value.trim(),mileage:$('i_mileage').value.trim(),status:$('i_status').value,desc:$('i_desc').value.trim(),parts:getParts(),laborDesc:$('i_laborDesc').value.trim(),hours:+$('i_hours').value||0,laborTotal:+$('i_laborTotal').value||0,tax:+$('i_tax').value||0,misc:+$('i_misc').value||0};
+}
+function calcTotals(){
+  [...$('partsTable').rows].forEach(r=>r.querySelector('.p_total').textContent=money((+r.querySelector('.p_qty').value||0)*(+r.querySelector('.p_price').value||0)));
+  const t=totals(readInvoice()); ['parts','labor','misc','tax','total'].forEach(k=>$('t_'+k).textContent=money(t[k]));
+}
+function newInvoice(customerId){
+  const s=db.settings; $('i_id').value=''; fillCustomerSelect(customerId);
+  $('i_number').value=db.nextInv; $('i_date').value=new Date().toISOString().slice(0,10);
+  ['vehicle','plate','mileage','desc','laborDesc','hours','laborTotal','misc'].forEach(f=>$('i_'+f).value='');
+$('i_tax').value=s.tax||''; $('i_status').value='Unpaid';
+  $('partsTable').innerHTML=''; partRow(); if(customerId)fillVehicle();
+  $('invFormTitle').textContent='New Invoice'; calcTotals(); showTab('editor');
+}
+function editInvoice(id){
+  const v=db.invoices.find(x=>x.id===id); fillCustomerSelect(v.customerId); $('i_id').value=v.id;
+  ['number','date','vehicle','plate','mileage','status','desc','laborDesc','hours','tax','misc'].forEach(f=>$('i_'+f).value=v[f]??''); $('i_laborTotal').value=totals(v).labor||'';
+  $('partsTable').innerHTML=''; (v.parts.length?v.parts:[{}]).forEach(partRow);
+  $('invFormTitle').textContent='Edit Invoice #'+v.number; calcTotals(); showTab('editor');
+}
+function saveInvoice(print){
+  const v=readInvoice(); if(!v.customerId)return alert('Please choose a customer (add them on the Customers tab first).');
+  const i=db.invoices.findIndex(x=>x.id===v.id);
+  if(i>=0)db.invoices[i]=v; else { db.invoices.push(v); const n=parseInt(v.number); if(n>=db.nextInv)db.nextInv=n+1; }
+  save(); if(print)printInvoice(v.id); else showTab('invoices');
+}
+function deleteInvoice(id){ if(!confirm('Delete this invoice permanently?'))return; db.invoices=db.invoices.filter(x=>x.id!==id); save(); renderInvoices(); }
+function togglePaid(id){ const v=db.invoices.find(x=>x.id===id); v.status=v.status==='Paid'?'Unpaid':'Paid'; save(); renderInvoices(); }
+function custName(id){ return (db.customers.find(c=>c.id===id)||{name:'(deleted customer)'}).name; }
+function renderInvoices(){
+  const q=$('invSearch').value.toLowerCase();
+  const st=$('invFilter').value;
+  const list=db.invoices.filter(v=>(!st||v.status===st)&&(JSON.stringify(v)+custName(v.customerId)).toLowerCase().includes(q)).sort((a,b)=>b.date.localeCompare(a.date)||b.number-a.number);
+  $('invTable').innerHTML=list.map(v=>`<tr><td>${esc(v.number)}</td><td>${esc(v.date)}</td><td>${esc(custName(v.customerId))}</td><td>${esc(v.vehicle)} ${v.plate?'<span class="muted">('+esc(v.plate)+')</span>':''}</td><td class="right">${money(totals(v).total)}</td>
+   <td><span class="badge ${v.status==='Paid'?'paid':'unpaid'}" style="cursor:pointer" title="Click to toggle" onclick="togglePaid('${v.id}')">${v.status}</span></td>
+   <td class="right"><button class="btn small gray" onclick="viewInvoice('${v.id}')">View</button> <button class="btn small green" onclick="printInvoice('${v.id}')">Print</button> <button class="btn small" onclick="editInvoice('${v.id}')">Edit</button> <button class="btn small red" onclick="deleteInvoice('${v.id}')">Delete</button></td></tr>`).join('')||'<tr><td colspan=7 class="muted">No invoices found.</td></tr>';
+  const pend=db.invoices.filter(v=>v.status!=='Paid');
+  $('invSummary').textContent=`${pend.length} pending invoice${pend.length===1?'':'s'} · ${money(pend.reduce((s,v)=>s+totals(v).total,0))} owed`;
+}
+function viewInvoice(id){
+  const v=db.invoices.find(x=>x.id===id);
+  $('viewBody').innerHTML=invoiceHTML(id);
+  $('vPaid').textContent=v.status==='Paid'?'Mark Unpaid':'Mark Paid';
+  $('vPaid').onclick=()=>{togglePaid(id);viewInvoice(id);};
+  $('vPrint').onclick=()=>{closeViewer();printInvoice(id);};
+  $('vEdit').onclick=()=>{$('history').classList.add('hidden');closeViewer();editInvoice(id);};
+  $('viewer').classList.remove('hidden');
+}
+function closeViewer(){ $('viewer').classList.add('hidden'); if(histId&&!$('history').classList.contains('hidden'))showHistory(histId); }
+let histId=null;
+function historyRows(id){
+  return db.invoices.filter(v=>v.customerId===id).sort((a,b)=>b.date.localeCompare(a.date)||b.number-a.number);
+}
+function showHistory(id){
+  histId=id; const c=db.customers.find(x=>x.id===id), list=historyRows(id);
+  const sum=list.reduce((s,v)=>s+totals(v).total,0), owed=list.filter(v=>v.status!=='Paid').reduce((s,v)=>s+totals(v).total,0);
+  $('hTitle').textContent='Job History – '+c.name;
+  $('hInfo').innerHTML=`${[esc(c.phone),esc(vehicleOf(c)),c.plate?'Plate: '+esc(c.plate):''].filter(Boolean).join(' · ')}<br><b>${list.length}</b> job${list.length===1?'':'s'} · <b>${money(sum)}</b> total billed${owed?` · <b style="color:#d68a1e">${money(owed)} unpaid</b>`:''}`;
+  $('hBody').innerHTML=list.length?list.map(v=>`<div style="border:1px solid #e3e7ec;border-radius:8px;padding:12px;margin-bottom:10px">
+    <div class="row"><b style="flex:1">${esc(v.date)} · Invoice #${esc(v.number)}</b>
+     <span class="badge ${v.status==='Paid'?'paid':'unpaid'}">${v.status}</span> <b>${money(totals(v).total)}</b>
+     <button class="btn small gray" onclick="viewInvoice('${v.id}')">Open</button></div>
+    <div class="muted">${esc(v.vehicle)}${v.plate?' ('+esc(v.plate)+')':''}${v.mileage?' · '+esc(v.mileage)+' mi':''}</div>
+    ${v.desc?`<div style="margin-top:4px;white-space:pre-wrap">${esc(v.desc)}</div>`:''}
+    <div style="margin-top:4px;font-size:13px">${v.parts.length?'<b>Parts:</b> '+v.parts.map(p=>esc(p.desc)+(p.qty!=1?' ×'+p.qty:'')).join(', '):''}${v.hours||v.laborTotal?` &nbsp;<b>Labor:</b> ${v.laborDesc?esc(v.laborDesc)+' – ':''}${v.hours} hrs`:''}</div>
+  </div>`).join(''):'<p class="muted">No jobs yet for this customer.</p>';
+  $('hNew').onclick=()=>{$('history').classList.add('hidden');newInvoice(id);};
+  $('history').classList.remove('hidden');
+}
+function printHistory(){
+  const s=db.settings;
+  $('printArea').innerHTML=`<div class="inv-head"><div><h1>${esc(s.name)}</h1>${esc(s.phone)}</div><div style="text-align:right"><h1>Job History</h1>Printed ${new Date().toISOString().slice(0,10)}</div></div>
+   <h2>${esc($('hTitle').textContent.replace('Job History – ',''))}</h2><p>${$('hInfo').innerHTML}</p>${$('hBody').innerHTML}`;
+  $('printArea').querySelectorAll('button').forEach(b=>b.remove());
+  window.print();
+}
+function printInvoice(id){ $('printArea').innerHTML=invoiceHTML(id); window.print(); showTab('invoices'); }
+function invoiceHTML(id){
+  const v=db.invoices.find(x=>x.id===id), c=db.customers.find(x=>x.id===v.customerId)||{}, s=db.settings, t=totals(v);
+  return `
+  <div class="inv-head"><div><h1>${esc(s.name)}</h1>${esc(s.address)}<br>${esc(s.phone)} ${s.email?'· '+esc(s.email):''}</div>
+   <div style="text-align:right"><h1>INVOICE</h1><b>#${esc(v.number)}</b><br>Date: ${esc(v.date)}<br><b>${esc(v.status).toUpperCase()}</b></div></div>
+  <div class="inv-box">
+   <div><h3>Bill To</h3><b>${esc(c.name||custName(v.customerId))}</b><br>${esc(c.phone)}<br>${esc(c.email)}<br>${esc(c.address)}</div>
+   <div><h3>Vehicle</h3>${esc(v.vehicle)}<br>Plate: ${esc(v.plate)}<br>${v.mileage?'Mileage: '+esc(v.mileage)+'<br>':''}${c.vin?'VIN: '+esc(c.vin):''}</div></div>
+  ${v.desc?`<h3 style="font-size:13px;text-transform:uppercase;color:#666;margin:0 0 4px">Work Performed</h3><p style="white-space:pre-wrap;margin-top:0">${esc(v.desc)}</p>`:''}
+  <table><thead><tr><th>Part</th><th>Part #</th><th class="right">Qty</th><th class="right">Unit</th><th class="right">Total</th></tr></thead><tbody>
+  ${v.parts.map(p=>`<tr><td>${esc(p.desc)}</td><td>${esc(p.num)}</td><td class="right">${p.qty}</td><td class="right">${money(p.price)}</td><td class="right">${money(p.qty*p.price)}</td></tr>`).join('')||'<tr><td colspan=5>No parts</td></tr>'}
+  <tr><td colspan=2><b>Labor</b>${v.laborDesc?' – '+esc(v.laborDesc):''}</td><td class="right">${v.hours} hrs</td><td></td><td class="right">${money(t.labor)}</td></tr>
+  </tbody></table>
+  <table class="totals" style="margin-top:12px">
+   <tr><td>Parts</td><td class="right">${money(t.parts)}</td></tr><tr><td>Labor</td><td class="right">${money(t.labor)}</td></tr>
+   ${t.misc?`<tr><td>Shop supplies</td><td class="right">${money(t.misc)}</td></tr>`:''}
+   <tr><td>Tax${v.tax?' ('+v.tax+'%)':''}</td><td class="right">${money(t.tax)}</td></tr>
+   <tr class="grand"><td>Total Due</td><td class="right">${money(t.total)}</td></tr></table>
+  <p style="text-align:center;margin-top:40px;color:#555">${esc(s.footer)}</p>
+  <p style="margin-top:40px">Customer signature: ______________________________</p>`;
+}
+
+// settings
+const sf=['name','phone','email','address','tax','footer'];
+function loadSettings(){ sf.forEach(f=>$('s_'+f).value=db.settings[f]??''); }
+function saveSettings(){ sf.forEach(f=>db.settings[f]=(f==='rate'||f==='tax')?(+$('s_'+f).value||0):$('s_'+f).value.trim()); save(); $('setupNote').classList.add('hidden'); alert('Settings saved.'); }
+function exportData(){
+  const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([JSON.stringify(db,null,2)],{type:'application/json'}));
+  a.download='mechanic-backup-'+new Date().toISOString().slice(0,10)+'.json'; a.click();
+}
+function importData(inp){
+  const f=inp.files[0]; if(!f)return; const r=new FileReader();
+  r.onload=()=>{ try{ const d=JSON.parse(r.result); if(!d.customers||!d.invoices)throw 0; if(!confirm('Replace ALL current data with this backup?'))return; db=d; save(); alert('Backup restored.'); showTab('customers'); }catch(e){alert('That file is not a valid backup.');} };
+  r.readAsText(f); inp.value='';
+}
+if(!db.settings.name){ $('setupNote').classList.remove('hidden'); showTab('settings'); } else renderCustomers();
+</script>
+</body>
+</html>
