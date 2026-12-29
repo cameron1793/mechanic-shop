@@ -33,11 +33,60 @@ td input{padding:6px}
 .paid{background:#2f9e5b}.unpaid{background:#d68a1e}
 /* printable invoice */
 #printArea{display:none}
+@page{size:letter;margin:0.5in}
 @media print{
   body{background:#fff}
-  header,main{display:none!important}
-  #printArea{display:block;padding:10px 30px;font-size:14px}
+  header,main,#viewer,#history{display:none!important}
+  #printArea{display:block;font-size:13px}
 }
+/* ---- invoice document ---- */
+.inv{--ink:#1c2733;--accent:#1f4e79;--soft:#f3f6f9;--line:#dde3ea;--muted:#6b7785;
+  color:var(--ink);font-family:"Segoe UI",Arial,sans-serif;font-size:13px;line-height:1.45;position:relative;
+  -webkit-print-color-adjust:exact;print-color-adjust:exact}
+.inv *{box-sizing:border-box}
+.inv-bar{height:8px;background:var(--accent);border-radius:2px;margin-bottom:22px}
+.inv-top{display:flex;justify-content:space-between;align-items:flex-start;gap:24px;margin-bottom:26px}
+.inv-biz-name{font-size:26px;font-weight:700;letter-spacing:.3px;margin:0 0 4px;color:var(--ink)}
+.inv-biz-line{color:var(--muted);font-size:12.5px}
+.inv-title{font-size:30px;font-weight:300;letter-spacing:6px;color:var(--accent);text-align:right;margin:0 0 8px}
+.inv-meta{border-collapse:collapse;margin-left:auto}
+.inv-meta td{padding:2px 0 2px 16px;border:0;font-size:12.5px;text-align:right}
+.inv-meta td:first-child{color:var(--muted);text-transform:uppercase;font-size:10.5px;letter-spacing:1px}
+.inv-pill{display:inline-block;padding:2px 10px;border-radius:10px;font-size:11px;font-weight:700;letter-spacing:1px;color:#fff}
+.inv-pill.paid{background:#2e7d4f}.inv-pill.unpaid{background:#b7791f}
+.inv-cards{display:flex;gap:16px;margin-bottom:22px}
+.inv-card{flex:1;background:var(--soft);border-left:4px solid var(--accent);border-radius:4px;padding:12px 14px}
+.inv-label{font-size:10.5px;text-transform:uppercase;letter-spacing:1.2px;color:var(--muted);font-weight:600;margin:0 0 6px}
+.inv-card .big{font-size:15px;font-weight:600}
+.inv-kv{color:var(--ink)}.inv-kv span{color:var(--muted)}
+.inv-work{margin-bottom:22px}
+.inv-work p{margin:0;white-space:pre-wrap}
+.inv-section{margin-bottom:18px}
+.inv-tbl{width:100%;border-collapse:collapse}
+.inv-tbl th{background:var(--accent);color:#fff;font-size:10.5px;text-transform:uppercase;letter-spacing:1px;font-weight:600;padding:7px 10px;text-align:left;border:0}
+.inv-tbl td{padding:7px 10px;border:0;border-bottom:1px solid var(--line);font-size:13px}
+.inv-tbl tbody tr:nth-child(even) td{background:var(--soft)}
+.inv-tbl .r{text-align:right;white-space:nowrap}
+.inv-tbl .sub td{background:#fff!important;border-bottom:0;font-weight:600;color:var(--muted);padding-top:6px}
+.inv-bottom{display:flex;justify-content:space-between;align-items:flex-start;gap:24px;margin-top:6px;page-break-inside:avoid}
+.inv-note{flex:1;color:var(--muted);font-size:12.5px;padding-top:6px}
+.inv-sum{width:300px;border-collapse:collapse}
+.inv-sum td{padding:6px 12px;border:0;font-size:13px}
+.inv-sum td:last-child{text-align:right;white-space:nowrap}
+.inv-sum tr.sep td{border-top:1px solid var(--line)}
+.inv-sum tr.due td{background:var(--accent);color:#fff;font-size:17px;font-weight:700;padding:10px 12px}
+.inv-stamp{display:inline-block;margin:28px 0 0 30px;transform:rotate(-12deg);border:4px solid #2e7d4f;color:#2e7d4f;
+  font-size:44px;font-weight:800;letter-spacing:8px;padding:2px 18px;border-radius:8px;opacity:.22;pointer-events:none}
+.inv-sign{display:flex;gap:40px;margin-top:46px;page-break-inside:avoid}
+.inv-sign div{flex:1;border-top:1px solid var(--ink);padding-top:5px;font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:1px}
+.ws-box{display:inline-block;width:15px;height:15px;border:1.5px solid var(--ink);border-radius:2px;vertical-align:middle}
+.ws-blank{display:inline-block;width:90px;border-bottom:1px solid var(--ink);height:14px;vertical-align:bottom}
+.ws-line{border-bottom:1px solid #b9c2cc;height:30px}
+.ws-issues{border:1.5px solid var(--accent);border-radius:4px;padding:12px 14px 6px;margin-top:6px;page-break-inside:avoid}
+.ws .inv-tbl tbody tr:nth-child(even) td{background:#fff}
+.ws .inv-tbl td{height:32px}
+.inv-foot{margin-top:30px;text-align:center;color:var(--accent);font-size:14px;font-weight:600}
+.inv-foot small{display:block;color:var(--muted);font-weight:400;font-size:11.5px;margin-top:3px}
 .inv-head{display:flex;justify-content:space-between;border-bottom:3px solid #1f2d3d;padding-bottom:10px;margin-bottom:16px}
 .inv-head h1{margin:0;font-size:28px}
 .inv-box{display:flex;gap:30px;margin-bottom:18px}
@@ -125,17 +174,18 @@ td input{padding:6px}
 
   <div class="card">
     <h2>Labor</h2>
-    <table><thead><tr><th style="width:50%">Labor Description</th><th style="width:13%">Hours</th><th style="width:15%">Rate ($/hr)</th><th class="right" style="width:14%">Line Total</th><th></th></tr></thead>
+    <table><thead><tr><th style="width:62%">Labor Description</th><th style="width:15%">Hours</th><th class="right" style="width:16%">Line Total</th><th></th></tr></thead>
     <tbody id="laborTable"></tbody></table>
     <button class="btn small" style="margin-top:10px" onclick="addLabor()">+ Add Labor</button>
   </div>
 
   <div class="card">
-    <div class="grid" style="max-width:500px">
-      <div><label>Tax rate (%) – e.g. 6.25</label><input type="number" step="any" min="0" id="i_tax" oninput="calcTotals()"></div>
-      <div><label>Charge tax on</label><select id="i_taxOn" onchange="calcTotals()"><option value="parts">Parts only</option><option value="all">Whole bill (parts + labor + supplies)</option></select></div>
+    <!-- tax rate and basis come from Settings; kept per invoice so saved invoices never change -->
+    <input type="hidden" id="i_tax"><input type="hidden" id="i_taxOn">
+    <div class="grid" style="max-width:250px">
       <div><label>Shop supplies / misc ($)</label><input type="number" step="0.01" id="i_misc" oninput="calcTotals()"></div>
     </div>
+    <div id="rateNote" class="muted" style="margin-top:10px"></div>
     <table class="totals" style="margin-top:12px">
       <tr><td>Parts</td><td class="right" id="t_parts">$0.00</td></tr>
       <tr><td id="t_laborLabel">Labor</td><td class="right" id="t_labor">$0.00</td></tr>
@@ -146,6 +196,7 @@ td input{padding:6px}
     <div class="row" style="margin-top:14px">
       <button class="btn green" onclick="saveInvoice()">Save Invoice</button>
       <button class="btn" onclick="saveInvoice(true)">Save & Print</button>
+      <button class="btn gray" onclick="saveInvoice('worksheet')">Save & Print Worksheet</button>
       <button class="btn gray" onclick="newInvoice()">Clear</button>
     </div>
   </div>
@@ -154,16 +205,16 @@ td input{padding:6px}
 <!-- SETTINGS -->
 <section id="tab-settings" class="hidden">
   <div class="card">
-    <h2>Business Info (shown on invoices)</h2>
+    <h2>Business Info &amp; Rates</h2><p class="muted" style="margin-top:-6px">Labor rate and tax are used on every new invoice. Invoices you already saved keep the rates they were made with.</p>
     <p id="setupNote" class="hidden" style="background:#fff4d6;border:1px solid #e8c766;padding:10px;border-radius:6px">👋 Welcome! Enter your business name and phone number below, then click <b>Save Settings</b>. This is what prints at the top of your invoices.</p>
     <div class="grid">
       <div><label>Business Name</label><input id="s_name"></div>
       <div><label>Phone</label><input id="s_phone"></div>
       <div><label>Email</label><input id="s_email"></div>
       <div><label>Address</label><input id="s_address"></div>
-      <div><label>Default Labor Rate ($/hr)</label><input type="number" step="any" min="0" id="s_rate"></div>
-      <div><label>Default Tax Rate (%)</label><input type="number" step="any" min="0" id="s_tax"></div>
-      <div><label>Default: charge tax on</label><select id="s_taxOn"><option value="parts">Parts only</option><option value="all">Whole bill (parts + labor + supplies)</option></select></div>
+      <div><label>Labor Rate ($/hr)</label><input type="number" step="any" min="0" id="s_rate"></div>
+      <div><label>Tax Rate (%) – e.g. 6.25</label><input type="number" step="any" min="0" id="s_tax"></div>
+      <div><label>Charge tax on</label><select id="s_taxOn"><option value="parts">Parts only</option><option value="all">Whole bill (parts + labor + supplies)</option></select></div>
     </div>
     <div style="margin-top:10px"><label>Invoice footer note</label><input id="s_footer" placeholder="Thank you for your business!"></div>
     <button class="btn green" style="margin-top:12px" onclick="saveSettings()">Save Settings</button>
@@ -195,6 +246,7 @@ td input{padding:6px}
     <div class="row" style="justify-content:flex-end;margin-bottom:10px">
       <button class="btn small green" id="vPaid">Mark Paid</button>
       <button class="btn small" id="vPrint">Print</button>
+      <button class="btn small gray" id="vWork">Print Worksheet</button>
       <button class="btn small" id="vEdit">Edit</button>
       <button class="btn small gray" onclick="closeViewer()">Close</button>
     </div>
@@ -208,7 +260,7 @@ let db=JSON.parse(localStorage.getItem(KEY)||'null')||{customers:[],invoices:[],
 const save=()=>localStorage.setItem(KEY,JSON.stringify(db));
 const $=id=>document.getElementById(id);
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
-const money=n=>'$'+(Number(n)||0).toFixed(2);
+const money=n=>'$'+(Number(n)||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const vehicleOf=c=>[c.year,c.make,c.model].filter(Boolean).join(' ');
 
@@ -274,14 +326,15 @@ function laborOf(inv){
 }
 function laborRow(l={}){
   const tr=document.createElement('tr');
-  const rate=l.rate!==undefined?+(+l.rate).toFixed(4):(db.settings.rate||'');
-  tr.innerHTML=`<td><input class="l_desc" value="${esc(l.desc)}" placeholder="e.g. Brake job"></td><td><input class="l_hours" type="number" min="0" step="0.1" value="${l.hours||''}"></td><td><input class="l_rate" type="number" min="0" step="0.01" value="${rate||''}"></td><td class="right l_total">$0.00</td><td><button class="btn small red" title="Remove">✕</button></td>`;
+  // a saved line keeps the rate it was made with; a new line uses the rate in Settings
+  tr.dataset.rate=l.rate!==undefined?(Number(l.rate)||0):(Number(db.settings.rate)||0);
+  tr.innerHTML=`<td><input class="l_desc" value="${esc(l.desc)}" placeholder="e.g. Brake job"></td><td><input class="l_hours" type="number" min="0" step="0.1" value="${l.hours||''}"></td><td class="right l_total">$0.00</td><td><button class="btn small red" title="Remove">✕</button></td>`;
   tr.querySelectorAll('input').forEach(i=>i.oninput=calcTotals);
   tr.querySelector('button').onclick=()=>{tr.remove();calcTotals();};
   $('laborTable').appendChild(tr);
 }
 function addLabor(){laborRow();calcTotals();}
-function getLabor(){ return [...$('laborTable').rows].map(r=>{const hours=+r.querySelector('.l_hours').value||0, rate=+r.querySelector('.l_rate').value||0; return {desc:r.querySelector('.l_desc').value.trim(),hours,rate,amount:lineAmount(hours,rate)};}).filter(l=>l.desc||l.hours); }
+function getLabor(){ return [...$('laborTable').rows].map(r=>{const hours=+r.querySelector('.l_hours').value||0, rate=+r.dataset.rate||0; return {desc:r.querySelector('.l_desc').value.trim(),hours,rate,amount:lineAmount(hours,rate)};}).filter(l=>l.desc||l.hours); }
 const laborHours=inv=>Math.round(laborOf(inv).reduce((s,l)=>s+l.hours,0)*100)/100;
 function getParts(){ return [...$('partsTable').rows].map(r=>({desc:r.querySelector('.p_desc').value.trim(),num:r.querySelector('.p_num').value.trim(),qty:+r.querySelector('.p_qty').value||0,price:+r.querySelector('.p_price').value||0})).filter(p=>p.desc||p.price); }
 // a rate typed as a decimal (.0625) means 6.25%; no real sales tax is under 1%
@@ -299,10 +352,29 @@ function readInvoice(){
 }
 function calcTotals(){
   [...$('partsTable').rows].forEach(r=>r.querySelector('.p_total').textContent=money((+r.querySelector('.p_qty').value||0)*(+r.querySelector('.p_price').value||0)));
-  [...$('laborTable').rows].forEach(r=>r.querySelector('.l_total').textContent=money(lineAmount(+r.querySelector('.l_hours').value||0,+r.querySelector('.l_rate').value||0)));
+  [...$('laborTable').rows].forEach(r=>r.querySelector('.l_total').textContent=money(lineAmount(+r.querySelector('.l_hours').value||0,+r.dataset.rate||0)));
   const v=readInvoice(), t=totals(v); ['parts','labor','misc','tax','total'].forEach(k=>$('t_'+k).textContent=money(t[k]));
   $('t_laborLabel').textContent=laborLabel(v);
   $('t_taxLabel').textContent=taxLabel(v,t);
+  updateRateNote(v);
+}
+const taxText=(rate,on)=>rate?`tax ${+taxRate({tax:rate}).toFixed(4)}% on ${on==='all'?'the whole bill':'parts'}`:'no tax';
+// Says which labor rate and tax this invoice uses. An older invoice made with different
+// numbers keeps them unless you click the button (then Save) to switch it to Settings.
+function updateRateNote(v){
+  const s=db.settings, sRate=Number(s.rate)||0, sTax=Number(s.tax)||0, sOn=s.taxOn||'parts';
+  const rates=[...new Set(v.labor.filter(l=>l.hours).map(l=>+(+l.rate).toFixed(2)))];
+  const sameRate=rates.every(r=>r===+sRate.toFixed(2));
+  const sameTax=taxRate(v)===taxRate({tax:sTax})&&(!v.tax||(v.taxOn||'parts')===sOn);
+  const settingsTxt=`${money(sRate)}/hr labor, ${taxText(sTax,sOn)}`;
+  if(sameRate&&sameTax){ $('rateNote').innerHTML=`Using ${settingsTxt}. Change these in <b>Settings</b>.`; return; }
+  const was=[!sameRate?`labor at ${rates.map(r=>money(r)+'/hr').join(', ')}`:'', !sameTax?taxText(v.tax,v.taxOn):''].filter(Boolean).join(' and ');
+  $('rateNote').innerHTML=`This invoice was made with ${was}. Your Settings are ${settingsTxt}. `+
+    `<button class="btn small" onclick="applySettingsRates()">Use current Settings</button>`;
+}
+function applySettingsRates(){
+  const s=db.settings; [...$('laborTable').rows].forEach(r=>r.dataset.rate=Number(s.rate)||0);
+  $('i_tax').value=Number(s.tax)||0; $('i_taxOn').value=s.taxOn||'parts'; calcTotals();
 }
 function laborLabel(v){ const h=laborHours(v); return h?`Labor (${h} hrs)`:'Labor'; }
 function taxLabel(v,t){
@@ -313,7 +385,7 @@ function newInvoice(customerId){
   $('i_number').value=db.nextInv; $('i_date').value=new Date().toISOString().slice(0,10);
   ['vehicle','plate','mileage','desc','misc'].forEach(f=>$('i_'+f).value='');
   $('laborTable').innerHTML=''; laborRow();
-$('i_tax').value=s.tax||''; $('i_taxOn').value=s.taxOn||'parts'; $('i_status').value='Unpaid';
+  $('i_tax').value=Number(s.tax)||0; $('i_taxOn').value=s.taxOn||'parts'; $('i_status').value='Unpaid';
   $('partsTable').innerHTML=''; partRow(); if(customerId)fillVehicle();
   $('invFormTitle').textContent='New Invoice'; calcTotals(); showTab('editor');
 }
@@ -329,7 +401,55 @@ function saveInvoice(print){
   const v=readInvoice(); if(!v.customerId)return alert('Please choose a customer (add them on the Customers tab first).');
   const i=db.invoices.findIndex(x=>x.id===v.id);
   if(i>=0)db.invoices[i]=v; else { db.invoices.push(v); const n=parseInt(v.number); if(n>=db.nextInv)db.nextInv=n+1; }
-  save(); if(print)printInvoice(v.id); else showTab('invoices');
+  save(); if(print==='worksheet')printWorksheet(v.id); else if(print)printInvoice(v.id); else showTab('invoices');
+}
+function printWorksheet(id){ $('printArea').innerHTML=worksheetHTML(id); window.print(); showTab('invoices'); }
+// Employee worksheet built from an invoice: the job, parts and labor steps, but never any prices.
+function worksheetHTML(id){
+  const v=db.invoices.find(x=>x.id===id), c=db.customers.find(x=>x.id===v.customerId)||{}, s=db.settings, labor=laborOf(v);
+  const kv=(k,val)=>`<div class="inv-kv"><span>${k}:</span> ${esc(val)||'<span class="ws-blank"></span>'}</div>`;
+  const box='<span class="ws-box"></span>';
+  const lines=n=>Array.from({length:n},()=>'<div class="ws-line"></div>').join('');
+  return `<div class="inv ws">
+  <div class="inv-bar"></div>
+  <div class="inv-top">
+    <div>
+      <div class="inv-biz-name">${esc(s.name)||'&nbsp;'}</div>
+      ${s.phone?`<div class="inv-biz-line">${esc(s.phone)}</div>`:''}
+    </div>
+    <div>
+      <div class="inv-title">WORKSHEET</div>
+      <table class="inv-meta">
+        <tr><td>Job #</td><td><b>${esc(v.number)}</b></td></tr>
+        <tr><td>Date</td><td>${esc(prettyDate(v.date))}</td></tr>
+        <tr><td>Technician</td><td><span class="ws-blank" style="width:130px"></span></td></tr>
+      </table>
+    </div>
+  </div>
+  <div class="inv-cards">
+    <div class="inv-card"><div class="inv-label">Customer</div>
+      <div class="big">${esc(c.name||custName(v.customerId))}</div>${c.phone?`<div>${esc(c.phone)}</div>`:''}</div>
+    <div class="inv-card"><div class="inv-label">Vehicle</div>
+      <div class="big">${esc(v.vehicle)||'&nbsp;'}</div>
+      ${kv('Plate',v.plate)}${kv('VIN',c.vin)}
+      <div class="inv-kv"><span>Mileage in:</span> ${esc(v.mileage)||'<span class="ws-blank" style="width:70px"></span>'}</div>
+      <div class="inv-kv"><span>Mileage out:</span> <span class="ws-blank" style="width:110px"></span></div></div>
+  </div>
+  <div class="inv-work"><div class="inv-label">Work Requested</div>${v.desc?`<p>${esc(v.desc)}</p>`:lines(2)}</div>
+  ${labor.length?`<div class="inv-section"><table class="inv-tbl">
+    <thead><tr><th style="width:34px">Done</th><th>Labor / Job Steps</th><th class="r">Est. Hrs</th><th class="r" style="width:90px">Actual Hrs</th><th style="width:70px">Initials</th></tr></thead><tbody>
+    ${labor.map(l=>`<tr><td>${box}</td><td>${esc(l.desc)}</td><td class="r">${l.hours||''}</td><td></td><td></td></tr>`).join('')}
+    </tbody></table></div>`:''}
+  ${v.parts.length?`<div class="inv-section"><table class="inv-tbl">
+    <thead><tr><th style="width:34px">Got</th><th>Parts</th><th>Part #</th><th class="r">Qty</th><th style="width:70px">Initials</th></tr></thead><tbody>
+    ${v.parts.map(p=>`<tr><td>${box}</td><td>${esc(p.desc)}</td><td>${esc(p.num)}</td><td class="r">${p.qty}</td><td></td></tr>`).join('')}
+    </tbody></table></div>`:''}
+  <div class="ws-issues">
+    <div class="inv-label">Issues Found / Recommendations</div>
+    ${lines(9)}
+  </div>
+  <div class="inv-sign"><div>Technician Signature</div><div style="flex:.5">Date Completed</div></div>
+  </div>`;
 }
 function deleteInvoice(id){ if(!confirm('Delete this invoice permanently?'))return; db.invoices=db.invoices.filter(x=>x.id!==id); save(); renderInvoices(); }
 function togglePaid(id){ const v=db.invoices.find(x=>x.id===id); v.status=v.status==='Paid'?'Unpaid':'Paid'; save(); renderInvoices(); }
@@ -340,7 +460,7 @@ function renderInvoices(){
   const list=db.invoices.filter(v=>(!st||v.status===st)&&(JSON.stringify(v)+custName(v.customerId)).toLowerCase().includes(q)).sort((a,b)=>b.date.localeCompare(a.date)||b.number-a.number);
   $('invTable').innerHTML=list.map(v=>`<tr><td>${esc(v.number)}</td><td>${esc(v.date)}</td><td>${esc(custName(v.customerId))}</td><td>${esc(v.vehicle)} ${v.plate?'<span class="muted">('+esc(v.plate)+')</span>':''}</td><td class="right">${money(totals(v).total)}</td>
    <td><span class="badge ${v.status==='Paid'?'paid':'unpaid'}" style="cursor:pointer" title="Click to toggle" onclick="togglePaid('${v.id}')">${v.status}</span></td>
-   <td class="right"><button class="btn small gray" onclick="viewInvoice('${v.id}')">View</button> <button class="btn small green" onclick="printInvoice('${v.id}')">Print</button> <button class="btn small" onclick="editInvoice('${v.id}')">Edit</button> <button class="btn small red" onclick="deleteInvoice('${v.id}')">Delete</button></td></tr>`).join('')||'<tr><td colspan=7 class="muted">No invoices found.</td></tr>';
+   <td class="right"><button class="btn small gray" onclick="viewInvoice('${v.id}')">View</button> <button class="btn small green" onclick="printInvoice('${v.id}')">Print</button> <button class="btn small gray" onclick="printWorksheet('${v.id}')">Worksheet</button> <button class="btn small" onclick="editInvoice('${v.id}')">Edit</button> <button class="btn small red" onclick="deleteInvoice('${v.id}')">Delete</button></td></tr>`).join('')||'<tr><td colspan=7 class="muted">No invoices found.</td></tr>';
   const pend=db.invoices.filter(v=>v.status!=='Paid');
   $('invSummary').textContent=`${pend.length} pending invoice${pend.length===1?'':'s'} · ${money(pend.reduce((s,v)=>s+totals(v).total,0))} owed`;
 }
@@ -350,6 +470,7 @@ function viewInvoice(id){
   $('vPaid').textContent=v.status==='Paid'?'Mark Unpaid':'Mark Paid';
   $('vPaid').onclick=()=>{togglePaid(id);viewInvoice(id);};
   $('vPrint').onclick=()=>{closeViewer();printInvoice(id);};
+  $('vWork').onclick=()=>{closeViewer();printWorksheet(id);};
   $('vEdit').onclick=()=>{$('history').classList.add('hidden');closeViewer();editInvoice(id);};
   $('viewer').classList.remove('hidden');
 }
@@ -382,26 +503,64 @@ function printHistory(){
   window.print();
 }
 function printInvoice(id){ $('printArea').innerHTML=invoiceHTML(id); window.print(); showTab('invoices'); }
+// "2026-12-29" -> "December 29, 2026" (parsed by parts so the day never shifts with time zone)
+function prettyDate(d){
+  const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(d||''); if(!m)return d||'';
+  return new Date(+m[1],+m[2]-1,+m[3]).toLocaleDateString('en-US',{year:'numeric',month:'long',day:'numeric'});
+}
 function invoiceHTML(id){
   const v=db.invoices.find(x=>x.id===id), c=db.customers.find(x=>x.id===v.customerId)||{}, s=db.settings, t=totals(v);
-  return `
-  <div class="inv-head"><div><h1>${esc(s.name)}</h1>${esc(s.address)}<br>${esc(s.phone)} ${s.email?'· '+esc(s.email):''}</div>
-   <div style="text-align:right"><h1>INVOICE</h1><b>#${esc(v.number)}</b><br>Date: ${esc(v.date)}<br><b>${esc(v.status).toUpperCase()}</b></div></div>
-  <div class="inv-box">
-   <div><h3>Bill To</h3><b>${esc(c.name||custName(v.customerId))}</b><br>${esc(c.phone)}<br>${esc(c.email)}<br>${esc(c.address)}</div>
-   <div><h3>Vehicle</h3>${esc(v.vehicle)}<br>Plate: ${esc(v.plate)}<br>${v.mileage?'Mileage: '+esc(v.mileage)+'<br>':''}${c.vin?'VIN: '+esc(c.vin):''}</div></div>
-  ${v.desc?`<h3 style="font-size:13px;text-transform:uppercase;color:#666;margin:0 0 4px">Work Performed</h3><p style="white-space:pre-wrap;margin-top:0">${esc(v.desc)}</p>`:''}
-  <table><thead><tr><th>Part</th><th>Part #</th><th class="right">Qty</th><th class="right">Unit</th><th class="right">Total</th></tr></thead><tbody>
-  ${v.parts.map(p=>`<tr><td>${esc(p.desc)}</td><td>${esc(p.num)}</td><td class="right">${p.qty}</td><td class="right">${money(p.price)}</td><td class="right">${money(p.qty*p.price)}</td></tr>`).join('')||'<tr><td colspan=5>No parts</td></tr>'}
-  ${laborOf(v).map(l=>`<tr><td colspan=2><b>Labor</b>${l.desc?' – '+esc(l.desc):''}</td><td class="right">${l.hours?l.hours+' hrs':''}</td><td class="right">${l.hours?money(l.rate)+'/hr':''}</td><td class="right">${money(l.amount)}</td></tr>`).join('')}
-  </tbody></table>
-  <table class="totals" style="margin-top:12px">
-   <tr><td>Parts</td><td class="right">${money(t.parts)}</td></tr><tr><td>${esc(laborLabel(v))}</td><td class="right">${money(t.labor)}</td></tr>
-   ${t.misc?`<tr><td>Shop supplies</td><td class="right">${money(t.misc)}</td></tr>`:''}
-   <tr><td>${esc(taxLabel(v,t))}</td><td class="right">${money(t.tax)}</td></tr>
-   <tr class="grand"><td>Total Due</td><td class="right">${money(t.total)}</td></tr></table>
-  <p style="text-align:center;margin-top:40px;color:#555">${esc(s.footer)}</p>
-  <p style="margin-top:40px">Customer signature: ______________________________</p>`;
+  const paid=v.status==='Paid', labor=laborOf(v);
+  const contact=[s.phone,s.email].filter(Boolean).map(esc).join(' &nbsp;•&nbsp; ');
+  const kv=(k,val)=>val?`<div class="inv-kv"><span>${k}:</span> ${esc(val)}</div>`:'';
+  const custLines=[c.phone,c.email,c.address].filter(Boolean).map(x=>`<div>${esc(x)}</div>`).join('');
+  return `<div class="inv">
+  <div class="inv-bar"></div>
+  <div class="inv-top">
+    <div>
+      <div class="inv-biz-name">${esc(s.name)||'&nbsp;'}</div>
+      ${s.address?`<div class="inv-biz-line">${esc(s.address)}</div>`:''}
+      ${contact?`<div class="inv-biz-line">${contact}</div>`:''}
+    </div>
+    <div>
+      <div class="inv-title">INVOICE</div>
+      <table class="inv-meta">
+        <tr><td>Invoice #</td><td><b>${esc(v.number)}</b></td></tr>
+        <tr><td>Date</td><td>${esc(prettyDate(v.date))}</td></tr>
+        <tr><td>Status</td><td><span class="inv-pill ${paid?'paid':'unpaid'}">${paid?'PAID':'BALANCE DUE'}</span></td></tr>
+      </table>
+    </div>
+  </div>
+  <div class="inv-cards">
+    <div class="inv-card"><div class="inv-label">Bill To</div>
+      <div class="big">${esc(c.name||custName(v.customerId))}</div>${custLines}</div>
+    <div class="inv-card"><div class="inv-label">Vehicle</div>
+      <div class="big">${esc(v.vehicle)||'&nbsp;'}</div>
+      ${kv('Plate',v.plate)}${kv('Mileage',v.mileage)}${kv('VIN',c.vin)}</div>
+  </div>
+  ${v.desc?`<div class="inv-work"><div class="inv-label">Work Performed</div><p>${esc(v.desc)}</p></div>`:''}
+  ${v.parts.length?`<div class="inv-section"><table class="inv-tbl">
+    <thead><tr><th>Parts</th><th>Part #</th><th class="r">Qty</th><th class="r">Unit Price</th><th class="r">Amount</th></tr></thead><tbody>
+    ${v.parts.map(p=>`<tr><td>${esc(p.desc)}</td><td>${esc(p.num)}</td><td class="r">${p.qty}</td><td class="r">${money(p.price)}</td><td class="r">${money(p.qty*p.price)}</td></tr>`).join('')}
+    </tbody></table></div>`:''}
+  ${labor.length?`<div class="inv-section"><table class="inv-tbl">
+    <thead><tr><th>Labor</th><th class="r">Hours</th><th class="r">Rate</th><th class="r">Amount</th></tr></thead><tbody>
+    ${labor.map(l=>`<tr><td>${esc(l.desc)}</td><td class="r">${l.hours||''}</td><td class="r">${l.hours?money(l.rate)+'/hr':''}</td><td class="r">${money(l.amount)}</td></tr>`).join('')}
+    </tbody></table></div>`:''}
+  <div class="inv-bottom">
+    <div class="inv-note">${paid?'<div class="inv-stamp">PAID</div>':''}</div>
+    <table class="inv-sum">
+      <tr><td>Parts</td><td>${money(t.parts)}</td></tr>
+      <tr><td>${esc(laborLabel(v))}</td><td>${money(t.labor)}</td></tr>
+      ${t.misc?`<tr><td>Shop supplies</td><td>${money(t.misc)}</td></tr>`:''}
+      <tr class="sep"><td>Subtotal</td><td>${money(t.parts+t.labor+t.misc)}</td></tr>
+      <tr><td>${esc(taxLabel(v,t))}</td><td>${money(t.tax)}</td></tr>
+      <tr class="due"><td>${paid?'Total Paid':'Total Due'}</td><td>${money(t.total)}</td></tr>
+    </table>
+  </div>
+  <div class="inv-sign"><div>Customer Signature</div><div style="flex:.5">Date</div></div>
+  <div class="inv-foot">${esc(s.footer||'Thank you for your business!')}${contact?`<small>Questions about this invoice? ${contact}</small>`:''}</div>
+  </div>`;
 }
 
 // settings
