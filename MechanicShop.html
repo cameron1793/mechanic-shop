@@ -125,23 +125,22 @@ td input{padding:6px}
 
   <div class="card">
     <h2>Labor</h2>
-    <div class="grid">
-      <div><label>Labor Description</label><input id="i_laborDesc" placeholder="e.g. Brake job"></div>
-      <div><label>Hours</label><input type="number" step="0.1" min="0" id="i_hours" oninput="calcTotals()"></div>
-      <div><label>Labor Total ($)</label><input type="number" step="0.01" min="0" id="i_laborTotal" oninput="calcTotals()"></div>
-    </div>
+    <table><thead><tr><th style="width:50%">Labor Description</th><th style="width:13%">Hours</th><th style="width:15%">Rate ($/hr)</th><th class="right" style="width:14%">Line Total</th><th></th></tr></thead>
+    <tbody id="laborTable"></tbody></table>
+    <button class="btn small" style="margin-top:10px" onclick="addLabor()">+ Add Labor</button>
   </div>
 
   <div class="card">
     <div class="grid" style="max-width:500px">
-      <div><label>Tax on parts (%)</label><input type="number" step="0.01" id="i_tax" oninput="calcTotals()"></div>
+      <div><label>Tax rate (%) – e.g. 6.25</label><input type="number" step="any" min="0" id="i_tax" oninput="calcTotals()"></div>
+      <div><label>Charge tax on</label><select id="i_taxOn" onchange="calcTotals()"><option value="parts">Parts only</option><option value="all">Whole bill (parts + labor + supplies)</option></select></div>
       <div><label>Shop supplies / misc ($)</label><input type="number" step="0.01" id="i_misc" oninput="calcTotals()"></div>
     </div>
     <table class="totals" style="margin-top:12px">
       <tr><td>Parts</td><td class="right" id="t_parts">$0.00</td></tr>
-      <tr><td>Labor</td><td class="right" id="t_labor">$0.00</td></tr>
+      <tr><td id="t_laborLabel">Labor</td><td class="right" id="t_labor">$0.00</td></tr>
       <tr><td>Misc</td><td class="right" id="t_misc">$0.00</td></tr>
-      <tr><td>Tax</td><td class="right" id="t_tax">$0.00</td></tr>
+      <tr><td id="t_taxLabel">Tax</td><td class="right" id="t_tax">$0.00</td></tr>
       <tr class="grand"><td>Total</td><td class="right" id="t_total">$0.00</td></tr>
     </table>
     <div class="row" style="margin-top:14px">
@@ -162,7 +161,9 @@ td input{padding:6px}
       <div><label>Phone</label><input id="s_phone"></div>
       <div><label>Email</label><input id="s_email"></div>
       <div><label>Address</label><input id="s_address"></div>
-      <div><label>Default Parts Tax (%)</label><input type="number" id="s_tax"></div>
+      <div><label>Default Labor Rate ($/hr)</label><input type="number" step="any" min="0" id="s_rate"></div>
+      <div><label>Default Tax Rate (%)</label><input type="number" step="any" min="0" id="s_tax"></div>
+      <div><label>Default: charge tax on</label><select id="s_taxOn"><option value="parts">Parts only</option><option value="all">Whole bill (parts + labor + supplies)</option></select></div>
     </div>
     <div style="margin-top:10px"><label>Invoice footer note</label><input id="s_footer" placeholder="Thank you for your business!"></div>
     <button class="btn green" style="margin-top:12px" onclick="saveSettings()">Save Settings</button>
@@ -251,29 +252,76 @@ function partRow(p={}){
   $('partsTable').appendChild(tr);
 }
 function addPart(){partRow();calcTotals();}
+// labor lines; older invoices stored a single laborDesc/hours/laborTotal (or hours*rate)
+// A labor line's dollar amount: hours x rate; with no hours the rate is a flat charge.
+const lineAmount=(hours,rate)=>Math.round((hours>0?hours*rate:rate)*100)/100;
+// Labor lines, normalized to {desc,hours,rate,amount}.
+// Lines saved before the rate column stored a finished dollar amount; keep that amount
+// and back out a rate that reproduces it, so old invoices keep the totals they printed with.
+function laborOf(inv){
+  let lines;
+  if(Array.isArray(inv.labor)) lines=inv.labor;
+  else {
+    const amount=inv.laborTotal??((inv.hours||0)*(inv.rate||0));
+    lines=(inv.laborDesc||inv.hours||amount)?[{desc:inv.laborDesc||'',hours:inv.hours||0,amount:amount||0}]:[];
+  }
+  return lines.map(l=>{
+    const hours=Number(l.hours)||0;
+    if(l.rate!==undefined){ const rate=Number(l.rate)||0; return {desc:l.desc||'',hours,rate,amount:lineAmount(hours,rate)}; }
+    const amount=Number(l.amount)||0;
+    return {desc:l.desc||'',hours,rate:hours>0?amount/hours:amount,amount};
+  });
+}
+function laborRow(l={}){
+  const tr=document.createElement('tr');
+  const rate=l.rate!==undefined?+(+l.rate).toFixed(4):(db.settings.rate||'');
+  tr.innerHTML=`<td><input class="l_desc" value="${esc(l.desc)}" placeholder="e.g. Brake job"></td><td><input class="l_hours" type="number" min="0" step="0.1" value="${l.hours||''}"></td><td><input class="l_rate" type="number" min="0" step="0.01" value="${rate||''}"></td><td class="right l_total">$0.00</td><td><button class="btn small red" title="Remove">✕</button></td>`;
+  tr.querySelectorAll('input').forEach(i=>i.oninput=calcTotals);
+  tr.querySelector('button').onclick=()=>{tr.remove();calcTotals();};
+  $('laborTable').appendChild(tr);
+}
+function addLabor(){laborRow();calcTotals();}
+function getLabor(){ return [...$('laborTable').rows].map(r=>{const hours=+r.querySelector('.l_hours').value||0, rate=+r.querySelector('.l_rate').value||0; return {desc:r.querySelector('.l_desc').value.trim(),hours,rate,amount:lineAmount(hours,rate)};}).filter(l=>l.desc||l.hours); }
+const laborHours=inv=>Math.round(laborOf(inv).reduce((s,l)=>s+l.hours,0)*100)/100;
 function getParts(){ return [...$('partsTable').rows].map(r=>({desc:r.querySelector('.p_desc').value.trim(),num:r.querySelector('.p_num').value.trim(),qty:+r.querySelector('.p_qty').value||0,price:+r.querySelector('.p_price').value||0})).filter(p=>p.desc||p.price); }
+// a rate typed as a decimal (.0625) means 6.25%; no real sales tax is under 1%
+function taxRate(inv){ const r=Number(inv.tax)||0; return r>0&&r<1?r*100:r; }
 function totals(inv){
-  const parts=inv.parts.reduce((s,p)=>s+p.qty*p.price,0), labor=inv.laborTotal??(inv.hours*(inv.rate||0)), tax=parts*inv.tax/100;
-  return {parts,labor,misc:inv.misc,tax,total:parts+labor+inv.misc+tax};
+  // round every amount to cents so the printed lines always add up to the printed total
+  const c=n=>Math.round((Number(n)||0)*100)/100;
+  const parts=c(inv.parts.reduce((s,p)=>s+c(p.qty*p.price),0)), labor=c(laborOf(inv).reduce((s,l)=>s+c(l.amount),0)), misc=c(inv.misc);
+  // invoices saved before the "charge tax on" choice taxed parts only; keep them as printed
+  const taxable=(inv.taxOn==='all')?c(parts+labor+misc):parts, tax=c(taxable*taxRate(inv)/100);
+  return {parts,labor,misc,taxable,tax,total:c(parts+labor+misc+tax)};
 }
 function readInvoice(){
-  return {id:$('i_id').value||uid(),customerId:$('i_customer').value,number:$('i_number').value.trim(),date:$('i_date').value,vehicle:$('i_vehicle').value.trim(),plate:$('i_plate').value.trim(),mileage:$('i_mileage').value.trim(),status:$('i_status').value,desc:$('i_desc').value.trim(),parts:getParts(),laborDesc:$('i_laborDesc').value.trim(),hours:+$('i_hours').value||0,laborTotal:+$('i_laborTotal').value||0,tax:+$('i_tax').value||0,misc:+$('i_misc').value||0};
+  return {id:$('i_id').value||uid(),customerId:$('i_customer').value,number:$('i_number').value.trim(),date:$('i_date').value,vehicle:$('i_vehicle').value.trim(),plate:$('i_plate').value.trim(),mileage:$('i_mileage').value.trim(),status:$('i_status').value,desc:$('i_desc').value.trim(),parts:getParts(),labor:getLabor(),tax:+$('i_tax').value||0,taxOn:$('i_taxOn').value,misc:+$('i_misc').value||0};
 }
 function calcTotals(){
   [...$('partsTable').rows].forEach(r=>r.querySelector('.p_total').textContent=money((+r.querySelector('.p_qty').value||0)*(+r.querySelector('.p_price').value||0)));
-  const t=totals(readInvoice()); ['parts','labor','misc','tax','total'].forEach(k=>$('t_'+k).textContent=money(t[k]));
+  [...$('laborTable').rows].forEach(r=>r.querySelector('.l_total').textContent=money(lineAmount(+r.querySelector('.l_hours').value||0,+r.querySelector('.l_rate').value||0)));
+  const v=readInvoice(), t=totals(v); ['parts','labor','misc','tax','total'].forEach(k=>$('t_'+k).textContent=money(t[k]));
+  $('t_laborLabel').textContent=laborLabel(v);
+  $('t_taxLabel').textContent=taxLabel(v,t);
+}
+function laborLabel(v){ const h=laborHours(v); return h?`Labor (${h} hrs)`:'Labor'; }
+function taxLabel(v,t){
+  return v.tax?`Tax (${+taxRate(v).toFixed(4)}% of ${money(t.taxable)}${v.taxOn==='all'?'':' parts'})`:'Tax';
 }
 function newInvoice(customerId){
   const s=db.settings; $('i_id').value=''; fillCustomerSelect(customerId);
   $('i_number').value=db.nextInv; $('i_date').value=new Date().toISOString().slice(0,10);
-  ['vehicle','plate','mileage','desc','laborDesc','hours','laborTotal','misc'].forEach(f=>$('i_'+f).value='');
-$('i_tax').value=s.tax||''; $('i_status').value='Unpaid';
+  ['vehicle','plate','mileage','desc','misc'].forEach(f=>$('i_'+f).value='');
+  $('laborTable').innerHTML=''; laborRow();
+$('i_tax').value=s.tax||''; $('i_taxOn').value=s.taxOn||'parts'; $('i_status').value='Unpaid';
   $('partsTable').innerHTML=''; partRow(); if(customerId)fillVehicle();
   $('invFormTitle').textContent='New Invoice'; calcTotals(); showTab('editor');
 }
 function editInvoice(id){
   const v=db.invoices.find(x=>x.id===id); fillCustomerSelect(v.customerId); $('i_id').value=v.id;
-  ['number','date','vehicle','plate','mileage','status','desc','laborDesc','hours','tax','misc'].forEach(f=>$('i_'+f).value=v[f]??''); $('i_laborTotal').value=totals(v).labor||'';
+  ['number','date','vehicle','plate','mileage','status','desc','tax','misc'].forEach(f=>$('i_'+f).value=v[f]??'');
+  $('i_taxOn').value=v.taxOn||'parts';
+  $('laborTable').innerHTML=''; const lb=laborOf(v); (lb.length?lb:[{}]).forEach(laborRow);
   $('partsTable').innerHTML=''; (v.parts.length?v.parts:[{}]).forEach(partRow);
   $('invFormTitle').textContent='Edit Invoice #'+v.number; calcTotals(); showTab('editor');
 }
@@ -321,7 +369,7 @@ function showHistory(id){
      <button class="btn small gray" onclick="viewInvoice('${v.id}')">Open</button></div>
     <div class="muted">${esc(v.vehicle)}${v.plate?' ('+esc(v.plate)+')':''}${v.mileage?' · '+esc(v.mileage)+' mi':''}</div>
     ${v.desc?`<div style="margin-top:4px;white-space:pre-wrap">${esc(v.desc)}</div>`:''}
-    <div style="margin-top:4px;font-size:13px">${v.parts.length?'<b>Parts:</b> '+v.parts.map(p=>esc(p.desc)+(p.qty!=1?' ×'+p.qty:'')).join(', '):''}${v.hours||v.laborTotal?` &nbsp;<b>Labor:</b> ${v.laborDesc?esc(v.laborDesc)+' – ':''}${v.hours} hrs`:''}</div>
+    <div style="margin-top:4px;font-size:13px">${v.parts.length?'<b>Parts:</b> '+v.parts.map(p=>esc(p.desc)+(p.qty!=1?' ×'+p.qty:'')).join(', '):''}${laborOf(v).length?` &nbsp;<b>Labor:</b> `+laborOf(v).map(l=>(l.desc?esc(l.desc)+' ':'')+(l.hours?'('+l.hours+' hrs)':'')).join(', '):''}</div>
   </div>`).join(''):'<p class="muted">No jobs yet for this customer.</p>';
   $('hNew').onclick=()=>{$('history').classList.add('hidden');newInvoice(id);};
   $('history').classList.remove('hidden');
@@ -345,20 +393,20 @@ function invoiceHTML(id){
   ${v.desc?`<h3 style="font-size:13px;text-transform:uppercase;color:#666;margin:0 0 4px">Work Performed</h3><p style="white-space:pre-wrap;margin-top:0">${esc(v.desc)}</p>`:''}
   <table><thead><tr><th>Part</th><th>Part #</th><th class="right">Qty</th><th class="right">Unit</th><th class="right">Total</th></tr></thead><tbody>
   ${v.parts.map(p=>`<tr><td>${esc(p.desc)}</td><td>${esc(p.num)}</td><td class="right">${p.qty}</td><td class="right">${money(p.price)}</td><td class="right">${money(p.qty*p.price)}</td></tr>`).join('')||'<tr><td colspan=5>No parts</td></tr>'}
-  <tr><td colspan=2><b>Labor</b>${v.laborDesc?' – '+esc(v.laborDesc):''}</td><td class="right">${v.hours} hrs</td><td></td><td class="right">${money(t.labor)}</td></tr>
+  ${laborOf(v).map(l=>`<tr><td colspan=2><b>Labor</b>${l.desc?' – '+esc(l.desc):''}</td><td class="right">${l.hours?l.hours+' hrs':''}</td><td class="right">${l.hours?money(l.rate)+'/hr':''}</td><td class="right">${money(l.amount)}</td></tr>`).join('')}
   </tbody></table>
   <table class="totals" style="margin-top:12px">
-   <tr><td>Parts</td><td class="right">${money(t.parts)}</td></tr><tr><td>Labor</td><td class="right">${money(t.labor)}</td></tr>
+   <tr><td>Parts</td><td class="right">${money(t.parts)}</td></tr><tr><td>${esc(laborLabel(v))}</td><td class="right">${money(t.labor)}</td></tr>
    ${t.misc?`<tr><td>Shop supplies</td><td class="right">${money(t.misc)}</td></tr>`:''}
-   <tr><td>Tax${v.tax?' ('+v.tax+'%)':''}</td><td class="right">${money(t.tax)}</td></tr>
+   <tr><td>${esc(taxLabel(v,t))}</td><td class="right">${money(t.tax)}</td></tr>
    <tr class="grand"><td>Total Due</td><td class="right">${money(t.total)}</td></tr></table>
   <p style="text-align:center;margin-top:40px;color:#555">${esc(s.footer)}</p>
   <p style="margin-top:40px">Customer signature: ______________________________</p>`;
 }
 
 // settings
-const sf=['name','phone','email','address','tax','footer'];
-function loadSettings(){ sf.forEach(f=>$('s_'+f).value=db.settings[f]??''); }
+const sf=['name','phone','email','address','rate','tax','taxOn','footer'];
+function loadSettings(){ sf.forEach(f=>$('s_'+f).value=db.settings[f]??''); $('s_taxOn').value=db.settings.taxOn||'parts'; }
 function saveSettings(){ sf.forEach(f=>db.settings[f]=(f==='rate'||f==='tax')?(+$('s_'+f).value||0):$('s_'+f).value.trim()); save(); $('setupNote').classList.add('hidden'); alert('Settings saved.'); }
 function exportData(){
   const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([JSON.stringify(db,null,2)],{type:'application/json'}));
