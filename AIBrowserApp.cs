@@ -9,6 +9,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -67,9 +68,42 @@ static class Program {
     static void Run(string[] args) { Application.Run(new ShopForm(args.Contains("--selftest"))); }
 }
 
+// Tab strip that can draw itself dark (Windows' own tabs are always light)
+class ShopTabs : TabControl {
+    [StructLayout(LayoutKind.Sequential)] struct PS { public IntPtr hdc; public int erase, l, t, r, b, restore, inc; [MarshalAs(UnmanagedType.ByValArray, SizeConst = 32)] public byte[] x; }
+    [DllImport("user32.dll")] static extern IntPtr BeginPaint(IntPtr h, ref PS p);
+    [DllImport("user32.dll")] static extern bool EndPaint(IntPtr h, ref PS p);
+    bool dark; public bool Dark { get { return dark; } set { dark = value; Invalidate(true); } }
+    protected override void WndProc(ref Message m) {
+        if (dark && m.Msg == 0x14) { m.Result = (IntPtr)1; return; }
+        if (!dark || m.Msg != 0x0F || Width < 1 || Height < 1) { base.WndProc(ref m); return; }
+        PS p = new PS(); IntPtr dc = BeginPaint(Handle, ref p);
+        try {
+            using (Bitmap b = new Bitmap(Width, Height)) {
+                using (Graphics g = Graphics.FromImage(b)) Draw(g);
+                using (Graphics g = Graphics.FromHdc(dc)) g.DrawImageUnscaled(b, 0, 0);
+            }
+        } finally { EndPaint(Handle, ref p); }
+    }
+    void Draw(Graphics g) {
+        g.Clear(Theme.Back);
+        for (int i = 0; i < TabCount; i++) {
+            Rectangle r = GetTabRect(i); bool on = i == SelectedIndex;
+            using (Brush br = new SolidBrush(on ? Theme.Panel : Theme.Back)) g.FillRectangle(br, r);
+            if (on) using (Brush br = new SolidBrush(Color.FromArgb(74, 144, 208))) g.FillRectangle(br, r.X, r.Y, r.Width, 3);
+            TextRenderer.DrawText(g, TabPages[i].Text.Trim(), Font, r, on ? Theme.Text : Theme.Dim, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+        }
+    }
+}
+static class Theme {
+    public static readonly Color Back = Color.FromArgb(16, 22, 29), Panel = Color.FromArgb(36, 46, 57), Text = Color.FromArgb(226, 231, 237), Dim = Color.FromArgb(151, 164, 178), Page = Color.FromArgb(20, 26, 33);
+    public static readonly Color LightBtn = Color.FromArgb(232, 236, 241), DarkBtn = Color.FromArgb(58, 71, 85);
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int a, ref int v, int size);
+    public static void TitleBar(Form f, bool dark) { try { int v = dark ? 1 : 0; DwmSetWindowAttribute(f.Handle, 20, ref v, 4); } catch { } }
+}
+
 class ShopForm : Form {
-    TabControl tabs = new TabControl();
-    WebView2 shop;
+    ShopTabs tabs = new ShopTabs();    WebView2 shop;
     CoreWebView2Environment env;
     bool selfTest; StringBuilder log = new StringBuilder();
     StatusStrip status = new StatusStrip { SizingGrip = false };
@@ -168,7 +202,7 @@ class ShopForm : Form {
         bool auto = string.IsNullOrWhiteSpace(name);
         Store st = new Store { Id = Guid.NewGuid().ToString("N").Substring(0, 8), Name = auto ? NameFromHost(url) : name.Trim(), Home = url, AutoName = auto };
         stores.Add(st); SaveStores();
-        tabs.TabPages.Add(MakeStoreTab(st));
+        tabs.TabPages.Add(MakeStoreTab(st)); ApplyTheme(dark);
         var _ = SetupStoreView(st, true);
         SendStores();
     }
@@ -203,6 +237,7 @@ class ShopForm : Form {
                 menu.Show(tabs, e.Location); return;
             }
         };
+        ApplyTheme(File.Exists(ThemeFile) && File.ReadAllText(ThemeFile).Trim() == "dark");
         Load += async (s, e) => await Init();
     }
 
@@ -225,7 +260,7 @@ class ShopForm : Form {
         st.PickBtn.BackColor = Color.FromArgb(31, 157, 85); st.PickBtn.ForeColor = Color.White; st.PickBtn.Font = new Font("Segoe UI", 10f, FontStyle.Bold);
         right.Controls.Add(st.PickBtn);
         right.Controls.Add(pull);
-        Button rm = Btn("✕ Remove Tab", 120, (s, e) => { if (ConfirmRemove(st)) RemoveStore(st); });
+        Button rm = Btn("✕ Remove Tab", 142, (s, e) => { if (ConfirmRemove(st)) RemoveStore(st); });
         rm.BackColor = Color.FromArgb(214, 69, 69); rm.ForeColor = Color.White;
         right.Controls.Add(rm);
         st.Address = new TextBox { Dock = DockStyle.Fill, Font = new Font("Segoe UI", 11f) };
@@ -325,6 +360,10 @@ if(isTop){ var last=''; setInterval(function(){ if(!document.body) return; var h
             try { m = ser.Deserialize<Dictionary<string, object>>(e.WebMessageAsJson); } catch { return; }
             string kind = m != null && m.ContainsKey("kind") ? m["kind"] as string : null;
             Func<string, string> arg = k => m.ContainsKey(k) ? Convert.ToString(m[k]) : null;
+            if (kind == "theme") {
+                bool on = m.ContainsKey("dark") && m["dark"] is bool && (bool)m["dark"]; if (on == dark) return;
+                ApplyTheme(on); try { File.WriteAllText(ThemeFile, on ? "dark" : "light"); } catch { } return;
+            }
             if (kind == "store-list") { SendStores(); return; }
             if (kind == "store-add") { AddStore(arg("url"), arg("name")); return; }
             if (kind == "store-rename" || kind == "store-remove") {
@@ -406,6 +445,30 @@ if(isTop){ var last=''; setInterval(function(){ if(!document.body) return; var h
             SaveStores(); SendStores();
         };
         if (navigate) me.View.CoreWebView2.Navigate(HomeOf(me));
+    }
+
+    // ---------- dark mode (chosen on the Settings page; remembered here so the window opens dark without a white flash) ----------
+    bool dark; string ThemeFile { get { return Path.Combine(Program.Root, "theme.txt"); } }
+    void ApplyTheme(bool on) {
+        dark = on; tabs.Dark = on; Theme.TitleBar(this, on);
+        BackColor = on ? Theme.Back : SystemColors.Control;
+        status.BackColor = on ? Theme.Back : SystemColors.Control; status.ForeColor = on ? Theme.Text : SystemColors.ControlText;
+        status.RenderMode = on ? ToolStripRenderMode.System : ToolStripRenderMode.ManagerRenderMode;
+        foreach (ToolStripItem i in status.Items) if (i != aiSetupBtn) i.ForeColor = status.ForeColor;
+        aiSetupBtn.ForeColor = on ? Color.FromArgb(185, 171, 236) : Color.FromArgb(107, 79, 187);
+        updBar.BackColor = on ? Color.FromArgb(29, 47, 66) : Color.FromArgb(226, 240, 252); updText.ForeColor = on ? Theme.Text : Color.FromArgb(28, 39, 51);
+        shop.DefaultBackgroundColor = on ? Theme.Page : Color.White;
+        foreach (TabPage p in tabs.TabPages) { p.BackColor = on ? Theme.Page : SystemColors.Window; ThemeButtons(p); }
+        ThemeButtons(updBar);
+    }
+    void ThemeButtons(Control c) {
+        foreach (Control k in c.Controls) {
+            if (k is Button) {
+                if (dark && k.BackColor == Theme.LightBtn) { k.BackColor = Theme.DarkBtn; k.ForeColor = Theme.Text; }
+                else if (!dark && k.BackColor == Theme.DarkBtn) { k.BackColor = Theme.LightBtn; k.ForeColor = SystemColors.ControlText; }
+            } else if (k is TextBox) { k.BackColor = dark ? Theme.Panel : SystemColors.Window; k.ForeColor = dark ? Theme.Text : SystemColors.WindowText; ((TextBox)k).BorderStyle = dark ? BorderStyle.FixedSingle : BorderStyle.Fixed3D; }
+            else if (!(k is WebView2)) ThemeButtons(k);
+        }
     }
 
     // ---------- updates ----------

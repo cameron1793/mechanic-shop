@@ -32,6 +32,10 @@ Windows may say "Windows protected your PC" the first time. Click **More info â†
 
 On first launch, enter your business name, phone, labor rate and tax rate in **Settings & Backup**.
 
+## Dark mode
+
+Turn it on at the top of **Settings & Backup**. Invoices and worksheets still show and print on white.
+
 ## Updates
 From version 2.4 on, both programs check this page for a newer version when they open and ask before installing it. Versions before 2.4 can't do this, so download 2.4 once by hand.
 - Only the program file is replaced. Saved customers and invoices are not touched, and nothing about them is sent anywhere.

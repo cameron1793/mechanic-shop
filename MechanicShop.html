@@ -155,9 +155,49 @@ th{font-size:11px;font-weight:700;letter-spacing:.8px;text-transform:uppercase;c
 .inv-box{display:flex;gap:30px;margin-bottom:18px}
 .inv-box div{flex:1}
 .inv-box h3{margin:0 0 4px;font-size:13px;text-transform:uppercase;color:#666}
+/* ---- dark mode: screens only. Printed pages and the invoice sheet always stay white. ---- */
+.switch{display:inline-flex;align-items:center;gap:10px;margin:0;font-size:14px;color:var(--ink);cursor:pointer}
+.switch input{appearance:none;width:42px;height:24px;border-radius:12px;background:#b9c2cc;border:0;padding:0;margin:0;position:relative;cursor:pointer;flex:none;transition:background .15s}
+.switch input::after{content:"";position:absolute;left:3px;top:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:left .15s}
+.switch input:checked{background:var(--green)}.switch input:checked::after{left:21px}
+@media screen{
+.dark{color-scheme:dark;--bg:#141a21;--surface:#1d252e;--ink:#e2e7ed;--muted:#97a4b2;--line:#2f3a46;--field:#242e39;--navy:#2f6ea6;--navy-dk:#3a7db8;--green:#2f8455;--green-dk:#389763;--red:#f0897c}
+.dark header{background:linear-gradient(180deg,#10161d,#0d1218)}
+.dark input:not([type=checkbox]):not([type=file]),.dark select,.dark textarea{background:var(--field);border-color:#3a4754}
+.dark ::placeholder{color:#76828f}
+.dark .btn.gray{background:#2a3541;border-color:#3d4a58}.dark .btn.gray:hover{background:#334050;border-color:#4d5c6c}
+.dark .btn.red{background:transparent;border-color:#6b3a35}.dark .btn.red:hover{background:#3a2422;border-color:var(--red)}
+.dark th{border-bottom-color:#3a4754}
+.dark .list tbody tr:hover td{background:#232d38}
+.dark .lines td input:not([type=checkbox]){border-color:transparent}.dark .lines td input:hover{border-color:#3d4a58}.dark .lines td input:focus{background:#1a222a;border-color:var(--navy)}
+.dark .count{background:#2a3541}
+.dark .totals tr.grand td{border-top-color:#3a4754}
+.dark .actionbar{background:rgba(20,26,33,.94)}
+.dark #rateNote{background:#202b37;border-color:#324151;color:#b4c0cc}
+.dark .badge.paid{background:#1d3a2b;color:#86d3a5}.dark .badge.unpaid{background:#40321a;color:#eebf6d}
+.dark .plate{background:#242e39;border-color:#465362}
+.dark .avatar{background:#28394b;color:#a8cbed}
+.dark .stat.warn .v{color:#eebf6d}.dark .stat.good .v{color:#86d3a5}
+.dark .notice{background:#382e18;border-color:#66542a;color:#f0dcae}
+.dark .modal{background:rgba(0,0,0,.65)}.dark .modal-panel{background:var(--surface)}
+.dark .job:hover{border-color:#4a5866}
+.dark #toast{background:#e2e7ed;color:#141a21}
+.dark #viewBody .inv{color-scheme:light;background:#fff;padding:24px 26px;border-radius:6px}
+}
 </style>
-</head>
-<body>
+<script>
+// remembered on its own, apart from the customers and invoices
+const THEMEKEY='mechanicShopTheme';
+function applyTheme(dark){
+  document.documentElement.classList.toggle('dark',dark);
+  let m=document.querySelector('meta[name=theme-color]');
+  if(dark&&!m){ m=document.createElement('meta'); m.name='theme-color'; m.content='#10161d'; document.head.appendChild(m); } else if(!dark&&m) m.remove();
+  try{ chrome.webview.postMessage({kind:'theme',dark:dark}); }catch(e){}
+}
+function setTheme(dark){ try{ localStorage.setItem(THEMEKEY,dark?'dark':'light'); }catch(e){} applyTheme(dark); }
+try{ applyTheme(localStorage.getItem(THEMEKEY)==='dark'); }catch(e){}
+</script>
+</head><body>
 <header>
   <h1><span class="logo"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/></svg></span> Mechanic Shop</h1>
   <nav>
@@ -278,6 +318,11 @@ th{font-size:11px;font-weight:700;letter-spacing:.8px;text-transform:uppercase;c
 <!-- SETTINGS -->
 <section id="tab-settings" class="hidden">
   <div class="card">
+    <h2>Appearance</h2>
+    <label class="switch"><input type="checkbox" id="darkMode" onchange="setTheme(this.checked)"> Dark mode</label>
+    <p class="muted" style="margin:8px 0 0">Easier on the eyes. Invoices still show and print on white.</p>
+  </div>
+  <div class="card">
     <h2>Business Info &amp; Rates</h2><p class="sub">Labor rate and tax are used on every new invoice. Invoices you already saved keep the rates they were made with.</p>
     <p id="setupNote" class="hidden notice">Welcome! Enter your business name and phone number below, then click <b>Save Settings</b>. This is what prints at the top of your invoices.</p>
     <div class="group-label">Business</div>
@@ -308,6 +353,7 @@ th{font-size:11px;font-weight:700;letter-spacing:.8px;text-transform:uppercase;c
 </section>
 </main>
 
+<script>document.getElementById('darkMode').checked=document.documentElement.classList.contains('dark');</script>
 <div id="printArea"></div>
 <div id="toast"></div>
 <div id="history" class="hidden modal" onclick="if(event.target===this)this.classList.add('hidden')">
