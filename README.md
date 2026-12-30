@@ -37,6 +37,11 @@ On first launch, enter your business name, phone, labor rate and tax rate in **S
 - **Parts store tabs.** Log in to your parts store accounts inside the app. Open a cart, quote or labor page and click **Pull to Invoice** to bring the parts and labor times onto an invoice. Add, rename or remove store tabs in **Settings → Parts Store Tabs**.
 - **Clean up wording** turns shorthand like "repl rr pads/rotors, cust declined hose" into professional invoice text.
 - **Suggest recommendations** adds a "Recommendations" section to the invoice for the customer's next visit.
+- **Pick Parts** (new, still being tried on real store sites): click parts on a store page to put them on the invoice, or add a whole cart from the bar that appears on cart pages.
+- **Automatic labor descriptions** are written from the parts you add, like "Removed and replaced front brake pads and rotors." **Reword** suggests different wording for a line and shows it to you before anything changes.
+- **Work summary.** If Work Performed is blank, the printed invoice gets a summary written from its parts. Saved invoices are not changed.
+- **PAID / UNPAID watermark** behind the invoice, on screen and in print.
+- **Automatic backups** on your computer, with an offer to restore if the app ever opens empty.
 
 AI labor times, fluid capacities and specs are estimates. Always double-check them before quoting a customer or doing safety-related work.
 

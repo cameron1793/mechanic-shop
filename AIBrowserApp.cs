@@ -1,5 +1,5 @@
-﻿// Mechanic Shop AI - tabbed window: the shop app plus built-in browser tabs for parts stores.
-The WebView2 DLLs are embedded and unpacked to %LOCALAPPDATA%\MechanicShopAI\bin.
+// Mechanic Shop AI - tabbed window: the shop app plus built-in browser tabs for parts stores.
+// Private version only. The WebView2 DLLs are embedded and unpacked to %LOCALAPPDATA%\MechanicShopAI\bin.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -29,6 +29,10 @@ static class Program {
                 string f = Path.Combine(Bin, new AssemblyName(e.Name).Name + ".dll");
                 return File.Exists(f) ? Assembly.LoadFrom(f) : null;
             };
+            // keep a note of any unexpected error instead of closing silently
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+            Application.ThreadException += (s, e) => { try { File.AppendAllText(Path.Combine(Root, "error-log.txt"), DateTime.Now + " " + e.Exception + "\r\n\r\n"); } catch { } };
+            AppDomain.CurrentDomain.UnhandledException += (s, e) => { try { File.AppendAllText(Path.Combine(Root, "error-log.txt"), DateTime.Now + " " + e.ExceptionObject + "\r\n\r\n"); } catch { } };
             Application.EnableVisualStyles();
             Run(args);
         } catch (Exception e) {
@@ -60,7 +64,12 @@ class ShopForm : Form {
     bool setupRunning;
 
     // Parts store tabs. The list is saved in stores.json and managed from Settings → Parts Store Tabs.
-    class Store { public string Id, Name, Home; public bool AutoName; public WebView2 View; public TextBox Address; public TabPage Page; }
+    class Store {
+        public string Id, Name, Home; public bool AutoName; public WebView2 View; public TextBox Address; public TabPage Page;
+        // pick mode + the message strip under the toolbar
+        public Button PickBtn; public Panel Strip; public Label StripText; public FlowLayoutPanel StripBtns;
+        public bool Picking; public string StripKind = "", CartUrl = "", DismissedUrl = "";
+    }
     List<Store> stores = new List<Store>();
     string StoresFile { get { return Path.Combine(Program.Root, "stores.json"); } }
     void LoadStores() {
@@ -195,6 +204,9 @@ class ShopForm : Form {
         right.Controls.Add(Btn("Make this Home", 145, (s, e) => {
             if (st.View.Source != null) { st.Home = st.View.Source.AbsoluteUri; SaveStores(); SendStores(); MessageBox.Show("This page will now open when you click Home.", st.Name); }
         }));
+        st.PickBtn = Btn("Pick Parts", 110, (s, e) => SetPick(st, !st.Picking));
+        st.PickBtn.BackColor = Color.FromArgb(31, 157, 85); st.PickBtn.ForeColor = Color.White; st.PickBtn.Font = new Font("Segoe UI", 10f, FontStyle.Bold);
+        right.Controls.Add(st.PickBtn);
         right.Controls.Add(pull);
         Button rm = Btn("✕ Remove Tab", 120, (s, e) => { if (ConfirmRemove(st)) RemoveStore(st); });
         rm.BackColor = Color.FromArgb(214, 69, 69); rm.ForeColor = Color.White;
@@ -203,9 +215,74 @@ class ShopForm : Form {
         st.Address.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; Go(st, st.Address.Text.Trim()); } };
         Panel mid = new Panel { Dock = DockStyle.Fill, Padding = new Padding(6, 5, 6, 0), BackColor = Color.Transparent }; mid.Controls.Add(st.Address);
         bar.Controls.Add(mid); bar.Controls.Add(left); bar.Controls.Add(right);
-        st.Page.Controls.Add(st.View); st.Page.Controls.Add(bar);
+        // message strip under the toolbar (pick mode, cart found, results)
+        st.Strip = new Panel { Dock = DockStyle.Top, Height = 40, Padding = new Padding(10, 4, 6, 4), BackColor = Color.FromArgb(255, 244, 214), Visible = false };
+        st.StripText = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Font = new Font("Segoe UI", 10f), ForeColor = Color.FromArgb(40, 40, 40), AutoEllipsis = true };
+        st.StripBtns = new FlowLayoutPanel { Dock = DockStyle.Right, AutoSize = true, WrapContents = false, BackColor = Color.Transparent };
+        st.Strip.Controls.Add(st.StripText); st.Strip.Controls.Add(st.StripBtns);
+        // order matters for docking: toolbar on top, strip under it, page fills the rest
+        st.Page.Controls.Add(st.View); st.Page.Controls.Add(st.Strip); st.Page.Controls.Add(bar);
         return st.Page;
     }
+    // show a message under the toolbar with up to two buttons
+    void ShowStrip(Store st, string kind, string text, string b1, Action a1, string b2, Action a2) {
+        if (InvokeRequired) { BeginInvoke((Action)(() => ShowStrip(st, kind, text, b1, a1, b2, a2))); return; }
+        st.StripKind = kind; st.StripText.Text = text;
+        st.Strip.BackColor = kind == "pick" ? Color.FromArgb(226, 245, 233) : Color.FromArgb(255, 244, 214);
+        st.StripBtns.Controls.Clear();
+        if (b1 != null) { Button b = Btn(b1, Math.Max(90, TextRenderer.MeasureText(b1, Font).Width + 34), (s, e) => a1()); b.BackColor = Color.FromArgb(31, 45, 61); b.ForeColor = Color.White; st.StripBtns.Controls.Add(b); }
+        if (b2 != null) st.StripBtns.Controls.Add(Btn(b2, Math.Max(80, TextRenderer.MeasureText(b2, Font).Width + 30), (s, e) => a2()));
+        st.Strip.Visible = true;
+    }
+    void HideStrip(Store st) { st.StripKind = ""; st.Strip.Visible = false; }
+    void SetPick(Store st, bool on) {
+        if (st.View.CoreWebView2 == null) return;
+        st.Picking = on;
+        st.PickBtn.Text = on ? "Done" : "Pick Parts";
+        st.PickBtn.BackColor = on ? Color.FromArgb(214, 69, 69) : Color.FromArgb(31, 157, 85);
+        try { st.View.CoreWebView2.PostWebMessageAsJson("{\"kind\":\"pick-mode\",\"on\":" + (on ? "true" : "false") + "}"); } catch { }
+        if (on) ShowStrip(st, "pick", "Pick mode: click each part on the page to add it to the invoice. Click Done (or press Esc) when you're finished.", "Done", () => SetPick(st, false), null, null);
+        else if (st.StripKind == "pick") HideStrip(st);
+    }
+    void OfferCart(Store st) {
+        ShowStrip(st, "cart", "This looks like your cart. Add all of its parts to the invoice?", "Add cart to invoice", async () => await AddCart(st),
+            "Not now", () => { st.DismissedUrl = st.CartUrl; HideStrip(st); });
+    }
+    async Task AddCart(Store st) {
+        if (st.View.CoreWebView2 == null) return;
+        ShowStrip(st, "busy", "Reading your cart…", null, null, null, null);
+        string text = await PageText(st, true);
+        await shop.CoreWebView2.ExecuteScriptAsync("aiReceiveCart(" + text + "," + JsString(st.Name) + "," + JsString(st.Id) + ")");
+    }
+    // the page's text, with any exact product info the page carries put first; cart=true prefers the main content area
+    async Task<string> PageText(Store st, bool cart) {
+        string js = "(function(){var m=" + (cart ? "document.querySelector('main,[role=main]')" : "null") + ";var t=(m&&m.innerText.length>200?m:document.body||{}).innerText||'';" +
+                    "var d=window.__msPageData?window.__msPageData():[];var h=d.length?'Exact product info from the page: '+d.map(function(p){return p.name+(p.num?' | part # '+p.num:'')+(p.price?' | $'+p.price:'');}).join('; ')+'\\n\\n':'';return h+t;})()";
+        return await st.View.CoreWebView2.ExecuteScriptAsync(js);
+    }
+    // Runs inside every store page (and its frames). Only reads the page; in pick mode it stops clicks
+    // from doing anything on the site and sends the clicked part's text to the app instead.
+    const string StoreScript = @"(function(){
+if(window.__msPick) return; window.__msPick=1;
+var isTop=(window===window.top);
+function send(m){ try{ if(isTop) window.chrome.webview.postMessage(m); else window.top.postMessage({__ms:m},'*'); }catch(e){} }
+var on=false, hov=null, css=null;
+function style(){ if(css) return; css=document.createElement('style'); css.textContent='.__msHov{outline:3px solid #1f9d55!important;outline-offset:2px;cursor:copy!important}.__msOk{outline:3px solid #1f9d55!important;background-color:rgba(31,157,85,.10)!important}'; (document.head||document.documentElement).appendChild(css); }
+function setMode(v){ on=v; style(); if(!v&&hov){ hov.classList.remove('__msHov'); hov=null; } if(isTop) for(var i=0;i<window.frames.length;i++){ try{ window.frames[i].postMessage({__msMode:v},'*'); }catch(e){} } }
+window.addEventListener('message',function(e){ var d=e.data; if(!d||typeof d!=='object') return; if('__msMode' in d) setMode(!!d.__msMode); else if(isTop&&d.__ms&&typeof d.__ms==='object'&&d.__ms.kind==='pick') send(d.__ms); });
+if(isTop&&window.chrome&&window.chrome.webview) window.chrome.webview.addEventListener('message',function(e){ var d=e.data||{}; if(d.kind==='pick-mode') setMode(!!d.on); });
+var priceRe=/\$\s?\d[\d,]*\.\d\d/;
+function card(el){ var best=el,n=el; for(var i=0;i<12&&n&&n!==document.body&&n!==document.documentElement;i++,n=n.parentElement){ var t=n.innerText||''; if(t.length>2500) break; best=n; if(priceRe.test(t)&&t.length>25) return n; } return best; }
+function ld(){ var out=[]; document.querySelectorAll('script[type=""application/ld+json""]').forEach(function(s){ try{ (function walk(o){ if(!o||typeof o!=='object') return; if(Array.isArray(o)){ o.forEach(walk); return; } if(o['@graph']) walk(o['@graph']); var t=[].concat(o['@type']||[]).join(' '); if(/Product/.test(t)){ var of=[].concat(o.offers||[])[0]||{}; var b=o.brand?(o.brand.name||o.brand):''; var nm=String(o.name||''); if(b&&typeof b==='string'&&nm.toLowerCase().indexOf(b.toLowerCase())<0) nm=b+' '+nm; out.push({name:nm,num:String(o.mpn||o.sku||o.productID||''),price:String(of.price||of.lowPrice||'')}); } if(o.itemListElement) walk(o.itemListElement); if(o.item) walk(o.item); })(JSON.parse(s.textContent)); }catch(e){} }); return out; }
+window.__msPageData=ld;
+function micro(c){ function g(p){ var e=c.querySelector('[itemprop=""'+p+'""]')||(c.getAttribute&&c.getAttribute('itemprop')===p?c:null); return e?String(e.getAttribute('content')||e.textContent||'').trim():''; } return {name:g('name'),num:g('mpn')||g('sku')||g('productID'),price:g('price')}; }
+function info(c,t){ var m=micro(c); var l={}; ld().forEach(function(p){ if(!l.name&&p.name&&t.indexOf(p.name.slice(-20))>=0) l=p; }); return {name:m.name||l.name||'',num:m.num||l.num||'',price:m.price||l.price||''}; }
+document.addEventListener('mouseover',function(e){ if(!on) return; var c=card(e.target); if(hov===c) return; if(hov) hov.classList.remove('__msHov'); hov=c; c.classList.add('__msHov'); },true);
+['mousedown','mouseup','pointerdown','pointerup','dblclick','submit'].forEach(function(ev){ document.addEventListener(ev,function(e){ if(on){ e.preventDefault(); e.stopPropagation(); } },true); });
+document.addEventListener('click',function(e){ if(!on) return; e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); var c=card(e.target); var t=String(c.innerText||'').trim().slice(0,3000); if(!t) return; c.classList.remove('__msHov'); c.classList.add('__msOk'); send({kind:'pick',text:t,data:JSON.stringify(info(c,t))}); },true);
+document.addEventListener('keydown',function(e){ if(on&&e.key==='Escape'){ if(isTop) send({kind:'pick-stop'}); } },true);
+if(isTop){ var last=''; setInterval(function(){ if(!document.body) return; var h=(document.title+' '+location.pathname+' '+location.hash).toLowerCase(); var cart=/cart|basket|shopping.?bag|quote|order.?review/.test(h)&&!/checkout\/(payment|confirm)/.test(h)&&priceRe.test(document.body.innerText); var k=location.href+'|'+cart; if(k===last) return; last=k; send({kind:'page',cart:cart,url:location.href}); },1500); }
+})();";
     Button Btn(string text, int w, EventHandler click) {
         Button b = new Button { Text = text, Width = w, Height = 32, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(232, 236, 241), Margin = new Padding(2, 0, 2, 0) };
         b.FlatAppearance.BorderSize = 0; b.Click += click; return b;
@@ -219,7 +296,8 @@ class ShopForm : Form {
 
     async Task Init() {
         CoreWebView2Environment.SetLoaderDllFolderPath(Program.Bin);
-        env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Program.Root, "WebData"));
+        // self-tests get their own storage so they can never touch (or lock) the real customers and invoices
+        env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Program.Root, selfTest ? "WebData-selftest" : "WebData"));
         await shop.EnsureCoreWebView2Async(env);
         shop.CoreWebView2.Settings.IsStatusBarEnabled = false;
         shop.CoreWebView2.NewWindowRequested += (s, e) => { e.Handled = true; System.Diagnostics.Process.Start(e.Uri); };
@@ -235,6 +313,18 @@ class ShopForm : Form {
             if (kind == "store-rename" || kind == "store-remove") {
                 Store st = stores.FirstOrDefault(x => x.Id == arg("id")); if (st == null) return;
                 if (kind == "store-rename") RenameStore(st, arg("name")); else RemoveStore(st);
+                return;
+            }
+            if (kind == "autobackup") { if (!selfTest) AutoBackup(arg("data")); return; }
+            if (kind == "empty-check") { if (!selfTest) await OfferRestore(); return; }
+            if (kind == "store-msg") {
+                Store st = stores.FirstOrDefault(x => x.Id == arg("id")); if (st == null) return;
+                string msg = arg("msg");
+                if (st.Picking) ShowStrip(st, "pick", msg, "Done", () => SetPick(st, false), null, null);
+                else if (m.ContainsKey("busy")) ShowStrip(st, "busy", msg, null, null, null, null);
+                else if (m.ContainsKey("undo")) ShowStrip(st, "result", msg, "View invoice", () => { tabs.SelectedIndex = 0; HideStrip(st); },
+                    "Undo", async () => { await shop.CoreWebView2.ExecuteScriptAsync("aiUndoCart(" + JsString(st.Id) + ")"); });
+                else ShowStrip(st, "result", msg, "View invoice", () => { tabs.SelectedIndex = 0; HideStrip(st); }, "Close", () => HideStrip(st));
                 return;
             }
             if (kind != "ollama") return;
@@ -260,6 +350,28 @@ class ShopForm : Form {
         await me.View.EnsureCoreWebView2Async(env);
         me.View.CoreWebView2.NewWindowRequested += (s, e) => { e.Handled = true; me.View.CoreWebView2.Navigate(e.Uri); };
         me.View.CoreWebView2.SourceChanged += (s, e) => { me.Address.Text = me.View.Source.AbsoluteUri; };
+        await me.View.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(StoreScript);
+        // messages from the store page: a picked part, Esc in pick mode, or "this page is (not) a cart"
+        me.View.CoreWebView2.WebMessageReceived += async (s, e) => {
+            Dictionary<string, object> m;
+            try { m = new JavaScriptSerializer { MaxJsonLength = 4 * 1024 * 1024 }.Deserialize<Dictionary<string, object>>(e.WebMessageAsJson); } catch { return; }
+            string kind = m != null && m.ContainsKey("kind") ? m["kind"] as string : null;
+            Func<string, string> arg = k => m.ContainsKey(k) ? Convert.ToString(m[k]) : "";
+            if (kind == "pick") {
+                if (!me.Picking) return;
+                string text = arg("text"); if (text.Length > 3000) text = text.Substring(0, 3000);
+                string data = arg("data"); if (data.Length > 4000) data = "{}";
+                await shop.CoreWebView2.ExecuteScriptAsync("aiReceivePick(" + JsString(text) + "," + JsString(data) + "," + JsString(me.Name) + "," + JsString(me.Id) + ")");
+            } else if (kind == "pick-stop") {
+                if (me.Picking) SetPick(me, false);
+            } else if (kind == "page") {
+                if (me.Picking) { try { me.View.CoreWebView2.PostWebMessageAsJson("{\"kind\":\"pick-mode\",\"on\":true}"); } catch { } return; }
+                bool cart = m.ContainsKey("cart") && m["cart"] is bool && (bool)m["cart"];
+                me.CartUrl = arg("url");
+                if (cart && me.CartUrl != me.DismissedUrl && me.StripKind != "busy" && me.StripKind != "result") OfferCart(me);
+                else if (!cart && me.StripKind == "cart") HideStrip(me);
+            }
+        };
         // a newly added tab names itself from the site the first time it loads
         me.View.CoreWebView2.NavigationCompleted += (s, e) => {
             if (!me.AutoName || !e.IsSuccess) return;
@@ -389,6 +501,37 @@ class ShopForm : Form {
         } catch (Exception ex) { return Tuple.Create(0, ex.Message); }
     }
 
+    // ---------- automatic backups of the customers and invoices ----------
+    static string BackupDir { get { return Path.Combine(Program.Root, "backups"); } }
+    static int[] Counts(string json) {
+        try {
+            var d = new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Deserialize<Dictionary<string, object>>(json);
+            var c = d["customers"] as System.Collections.ICollection; var i = d["invoices"] as System.Collections.ICollection;
+            return new[] { c == null ? 0 : c.Count, i == null ? 0 : i.Count };
+        } catch { return null; }
+    }
+    void AutoBackup(string json) {
+        try {
+            int[] n = Counts(json); if (n == null || n[0] + n[1] == 0) return; // never replace a backup with empty data
+            Directory.CreateDirectory(BackupDir);
+            string latest = Path.Combine(BackupDir, "latest.json"), tmp = latest + ".tmp";
+            File.WriteAllText(tmp, json, new UTF8Encoding(false));
+            if (File.Exists(latest)) File.Replace(tmp, latest, null); else File.Move(tmp, latest);
+            File.WriteAllText(Path.Combine(BackupDir, DateTime.Now.ToString("yyyy-MM-dd") + ".json"), json, new UTF8Encoding(false));
+            foreach (FileInfo f in new DirectoryInfo(BackupDir).GetFiles("20*.json").Where(f => f.LastWriteTime < DateTime.Now.AddDays(-30))) f.Delete();
+        } catch { }
+    }
+    bool restoreAsked;
+    async Task OfferRestore() {
+        if (restoreAsked) return; restoreAsked = true;
+        string latest = Path.Combine(BackupDir, "latest.json"); if (!File.Exists(latest)) return;
+        string json = File.ReadAllText(latest, Encoding.UTF8); int[] n = Counts(json); if (n == null || n[0] + n[1] == 0) return;
+        if (MessageBox.Show(this, "The app opened with no customers or invoices, but there is a backup from " + File.GetLastWriteTime(latest).ToString("MMM d 'at' h:mm tt") +
+            " with " + n[0] + " customer" + (n[0] == 1 ? "" : "s") + " and " + n[1] + " invoice" + (n[1] == 1 ? "" : "s") + ".\n\nRestore it now?",
+            "Restore your data", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        await shop.CoreWebView2.ExecuteScriptAsync("(function(){var d=" + JsString(json) + ";if(db.customers.length||db.invoices.length)return;localStorage.setItem('mechanicShopData',d);location.reload();})()");
+    }
+
     // One time: bring in the customers and invoices from the old AI app (exported to a backup file on the Desktop).
     // Only ever fills an EMPTY app; it never overwrites data that is already here.
     async Task MoveOldDataIn() {
@@ -420,7 +563,8 @@ class ShopForm : Form {
     // Grab the visible text of the store page and hand it to the shop's Paste reader.
     async Task Pull(Store st) {
         if (st.View.CoreWebView2 == null) return;
-        string text = await st.View.CoreWebView2.ExecuteScriptAsync("document.body?document.body.innerText:''");
+        if (st.Picking) SetPick(st, false);
+        string text = await PageText(st, false);
         if (text == "\"\"" || text == "null") { MessageBox.Show("This page has no text to pull yet.", st.Name); return; }
         tabs.SelectedIndex = 0;
         await shop.CoreWebView2.ExecuteScriptAsync("aiReceivePaste(" + text + "," + JsString(st.Name) + ",true)");
@@ -449,6 +593,45 @@ class ShopForm : Form {
             for (int i = 0; i < 40; i++) { string t = await shop.CoreWebView2.ExecuteScriptAsync("window.__t"); if (t.Split('|').Length > 2) break; await Task.Delay(500); }
             await Task.Delay(1000);
             log.AppendLine("bridge: " + await shop.CoreWebView2.ExecuteScriptAsync("window.__t"));
+            string pickDir = Environment.GetCommandLineArgs().SkipWhile(a => a != "--picktest").Skip(1).FirstOrDefault();
+            if (pickDir != null) {
+                Store t = stores[0];
+                for (int i = 0; i < 20 && t.View.CoreWebView2 == null; i++) await Task.Delay(500);
+                Func<string, Task> nav = async url => {
+                    var ok = new TaskCompletionSource<bool>();
+                    EventHandler<CoreWebView2NavigationCompletedEventArgs> nh = (s, e) => ok.TrySetResult(true);
+                    t.View.CoreWebView2.NavigationCompleted += nh; t.View.CoreWebView2.Navigate(url);
+                    await Task.WhenAny(ok.Task, Task.Delay(15000)); t.View.CoreWebView2.NavigationCompleted -= nh; await Task.Delay(3000);
+                };
+                Func<Task<string>> rows = async () => await shop.CoreWebView2.ExecuteScriptAsync("JSON.stringify([...document.querySelectorAll('#partsTable tr')].map(r=>r.querySelector('.p_desc').value+' | '+r.querySelector('.p_num').value+' | x'+r.querySelector('.p_qty').value+' | $'+r.querySelector('.p_price').value))");
+                await nav(new Uri(Path.Combine(pickDir, "parts.html")).AbsoluteUri);
+                log.AppendLine("parts page: strip=" + t.Strip.Visible + " kind=" + t.StripKind + " script=" + await t.View.CoreWebView2.ExecuteScriptAsync("!!window.__msPick"));
+                log.AppendLine("page data: " + await t.View.CoreWebView2.ExecuteScriptAsync("JSON.stringify(window.__msPageData())"));
+                SetPick(t, true); await Task.Delay(500);
+                await t.View.CoreWebView2.ExecuteScriptAsync("document.querySelector('#a .name').click()"); await Task.Delay(1500);
+                log.AppendLine("after pick A: title=" + t.View.CoreWebView2.DocumentTitle + " strip=" + t.StripText.Text);
+                await t.View.CoreWebView2.ExecuteScriptAsync("document.querySelector('#a button').click()"); await Task.Delay(800);
+                log.AppendLine("clicking Add to Cart in pick mode did nothing on the site: " + !t.View.CoreWebView2.DocumentTitle.Contains("SHOULD NOT"));
+                await t.View.CoreWebView2.ExecuteScriptAsync("document.querySelector('#c .price').click()"); await Task.Delay(1500);
+                log.AppendLine("after pick C: " + t.StripText.Text);
+                await t.View.CoreWebView2.ExecuteScriptAsync("document.querySelectorAll('#b div')[3].click()");
+                for (int i = 0; i < 90 && !t.StripText.Text.Contains("Alternator") && !t.StripText.Text.Contains("⚠"); i++) await Task.Delay(1000);
+                log.AppendLine("after pick B (AI): " + t.StripText.Text);
+                log.AppendLine("invoice parts: " + await rows());
+                await t.View.CoreWebView2.ExecuteScriptAsync("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))"); await Task.Delay(800);
+                log.AppendLine("Esc stops pick mode: " + !t.Picking + " button=" + t.PickBtn.Text);
+                await nav(new Uri(Path.Combine(pickDir, "cart.html")).AbsoluteUri);
+                log.AppendLine("cart page: strip=" + t.Strip.Visible + " kind=" + t.StripKind + " text=" + t.StripText.Text);
+                if (t.StripKind == "cart") {
+                    await AddCart(t);
+                    for (int i = 0; i < 180 && t.StripKind != "result"; i++) await Task.Delay(1000);
+                    log.AppendLine("cart result: " + t.StripText.Text);
+                    log.AppendLine("invoice parts: " + await rows());
+                    await shop.CoreWebView2.ExecuteScriptAsync("aiUndoCart(" + JsString(t.Id) + ")"); await Task.Delay(800);
+                    log.AppendLine("after undo: " + t.StripText.Text + " | " + await rows());
+                }
+                log.AppendLine("invoices saved (should be unchanged): " + await shop.CoreWebView2.ExecuteScriptAsync("db.invoices.length"));
+            }
             if (Environment.GetCommandLineArgs().Contains("--stores")) {
                 log.AppendLine("stores at start: " + string.Join(", ", stores.Select(x => x.Name)));
                 log.AppendLine("names: " + NameFromTitle("O'Reilly Auto Parts - Shop Online | Free Pickup", "https://www.oreillyauto.com/") + " / " +

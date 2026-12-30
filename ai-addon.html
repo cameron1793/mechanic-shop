@@ -1,5 +1,24 @@
 <!-- ===== AI add-on (private version only; never part of the GitHub app) ===== -->
 <style>
+/* PAID / UNPAID watermark behind the invoice */
+.inv.has-wm{position:relative;z-index:0}
+.inv-wm{position:absolute;left:0;top:0;width:100%;height:100%;z-index:-1;pointer-events:none;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.inv-wm svg{width:100%;height:auto;opacity:.13;overflow:visible;transform:rotate(-35deg)}
+.inv-wm.paid text{fill:#2e7d4f}.inv-wm.unpaid text{fill:#c0392b}
+.has-wm .inv-card{background:rgba(31,78,121,.055)}
+.has-wm .inv-tbl tbody tr:nth-child(even) td{background:rgba(31,78,121,.055)}
+.has-wm .inv-stamp{display:none}
+@media print{
+  .inv-wm{position:fixed;height:100vh}
+  /* tighter spacing on paper so a normal invoice fits one page with its signature line */
+  .has-wm .inv-bar{margin-bottom:12px}.has-wm .inv-top{margin-bottom:14px}
+  .has-wm .inv-cards{margin-bottom:13px}.has-wm .inv-card{padding:8px 12px}
+  .has-wm .inv-label{margin-bottom:3px}.has-wm .inv-work{margin-bottom:12px}
+  .has-wm .inv-section{margin-bottom:11px}
+  .has-wm .inv-tbl th{padding:5px 10px}.has-wm .inv-tbl td{padding:4px 10px}
+  .has-wm .inv-sum td{padding:3px 12px}.has-wm .inv-sum tr.due td{padding:7px 12px}
+  .inv.has-wm{line-height:1.3}.has-wm .inv-sign{margin-top:32px;break-before:avoid}.has-wm .inv-foot{margin-top:10px;break-before:avoid;break-inside:avoid}
+}
 .btn.ai-btn{background:#5b45a8!important;color:#fff!important;border-color:transparent!important}
 .btn.ai-btn:hover{background:#4a3891!important}
 .ai-note{font-size:12px;color:#5b4a99;margin-top:3px}
@@ -196,7 +215,7 @@
     const job=tr.querySelector('.l_desc').value.trim();
     if(!job) return alert('Type the labor description first (e.g. "Rear pads and rotors").');
     const veh=$('i_vehicle').value.trim();
-    let note=tr.querySelector('.ai-note'); if(!note){ note=document.createElement('div'); note.className='ai-note'; tr.firstElementChild.appendChild(note); }
+    let note=tr.querySelector('.ai-note:not(.rw-box)'); if(!note){ note=document.createElement('div'); note.className='ai-note'; tr.firstElementChild.appendChild(note); }
     b.disabled=true; b.textContent='…'; note.textContent='Asking AI…';
     try{
       const out=await aiChat([
@@ -343,7 +362,9 @@
         {role:'system',content:'You read text a mechanic copied from an auto parts store website (a cart, quote, order, invoice or repair-information page) and pull out the line items. Reply with JSON only: {"parts":[{"desc":"part name, include brand if shown","num":"part number or empty","qty":number,"price":number}],"labor":[{"desc":"labor operation name","hours":number}]}. For price use the unit price the mechanic pays if shown (labelled your price, net, sale or similar), otherwise the list price; a plain number with no $ sign, 0 if no price is shown. Include core charges as their own part line. Labor entries come only from labor times shown in the text (e.g. repair info labor guides). Ignore navigation, ads, recommended or related products, shipping, taxes and totals. Never invent items that are not in the text; return empty lists if there are none.'},
         {role:'user',content:txt}],true);
       const r=JSON.parse(out), n=x=>{const v=parseFloat(String(x).replace(/[$,]/g,''));return isFinite(v)?v:0;};
-      pasteRes={parts:(r.parts||[]).filter(p=>p&&p.desc).map(p=>({desc:String(p.desc),num:String(p.num||''),qty:n(p.qty)||1,price:n(p.price)})),
+      // drop any part the AI named that isn't actually in the text (small models sometimes invent a line)
+      const low=txt.toLowerCase(), inText=d=>{ const w=String(d).toLowerCase().match(/[a-z0-9]{4,}/g)||[]; return !w.length||w.filter(x=>low.includes(x)).length*2>=w.length; };
+      pasteRes={parts:(r.parts||[]).filter(p=>p&&p.desc&&inText(p.desc)).map(p=>({desc:String(p.desc),num:String(p.num||''),qty:n(p.qty)||1,price:n(p.price)})),
                 labor:(r.labor||[]).filter(l=>l&&l.desc).map(l=>({desc:String(l.desc),hours:Math.round(n(l.hours)*10)/10}))};
       if(!pasteRes.parts.length&&!pasteRes.labor.length) throw new Error('No parts or labor times found in that text.');
       showPaste(); st.textContent='';
@@ -378,6 +399,88 @@
     $('ai_pasteStatus').textContent='Pulled the page from '+source+'.';
     $('aiPasteCard').scrollIntoView();
     if(autoRead) aiReadPaste();
+  };
+  // ---- Automatic backup: every save also goes to a backup file kept by the app (never an empty one) ----
+  (function(){
+    const _set=Storage.prototype.setItem;
+    Storage.prototype.setItem=function(k,v){ const r=_set.apply(this,arguments); if(k==='mechanicShopData'){ try{ chrome.webview.postMessage({kind:'autobackup',data:String(v)}); }catch(e){} } return r; };
+    // opened with no customers and no invoices? the app checks for a backup and offers to restore it
+    if(!db.customers.length&&!db.invoices.length){ try{ chrome.webview.postMessage({kind:'empty-check'}); }catch(e){} }
+    else { try{ chrome.webview.postMessage({kind:'autobackup',data:localStorage.getItem('mechanicShopData')||''}); }catch(e){} }
+  })();
+  // ---- Pick Parts: the mechanic clicks a part on a store page; it goes straight onto the open invoice ----
+  const storeMsg=(id,msg,extra)=>{ try{ chrome.webview.postMessage(Object.assign({kind:'store-msg',id:id,msg:msg},extra||{})); }catch(e){} };
+  const money=s=>{ const v=parseFloat(String(s==null?'':s).replace(/[$,\s]/g,'')); return isFinite(v)?v:NaN; };
+  const invNo=()=>$('i_number').value?'#'+$('i_number').value:'the invoice';
+  let pickChain=Promise.resolve();
+  window.aiReceivePick=function(text,dataJson,source,storeId){
+    let data={}; try{ data=JSON.parse(dataJson||'{}')||{}; }catch(e){}
+    pickChain=pickChain.then(()=>doPick(String(text||''),data,source,storeId)).catch(e=>storeMsg(storeId,'⚠ '+e.message));
+  };
+  async function doPick(text,data,source,storeId){
+    if(!editorOpen) newInvoice();
+    // prices actually shown in the clicked area (a pro account's own price is what's on screen)
+    const shown=[...new Set((text.match(/\$\s?\d[\d,]*\.\d\d/g)||[]).map(money))];
+    const dataPrice=money(data.price);
+    let part=null, how='';
+    if(data.name && shown.length<=1){
+      // the page carries exact product info, and there is no doubt about which price: no AI needed
+      part={desc:String(data.name).trim(),num:String(data.num||'').trim(),qty:1,price:shown.length?shown[0]:(isFinite(dataPrice)?dataPrice:'')};
+      how='exact';
+    }else{
+      storeMsg(storeId,'Reading the part you clicked…');
+      const hint=(data.name?'Product name from the page data: '+data.name+'\n':'')+(data.num?'Part number from the page data: '+data.num+'\n':'');
+      const out=await aiChat([
+        {role:'system',content:'The text is ONE product a mechanic clicked on an auto parts store website. Reply with JSON only: {"desc":"part name, include brand if shown","num":"part number or empty","price":number,"core":number}. price is the unit price the mechanic pays if shown (labelled your price, net, cost, sale or similar), otherwise the list price; a plain number, 0 if none. core is the core charge if one is shown, otherwise 0; never add it into price. Use only what is in the text; never invent a part number.'},
+        {role:'user',content:hint+text.slice(0,3000)}],true);
+      const r=JSON.parse(out)||{};
+      if(!r.desc) throw new Error('Couldn\'t tell which part that was. Try clicking right on the part name or price.');
+      part={desc:String(r.desc).trim(),num:String(r.num||data.num||'').trim(),qty:1,price:money(r.price)>0?money(r.price):''};
+      part.core=money(r.core)>0?money(r.core):0;
+      how='ai';
+    }
+    dropBlankRows();
+    // clicking the same part again bumps its quantity instead of adding a second line
+    const same=[...document.querySelectorAll('#partsTable tr')].find(r=>r.querySelector('.p_desc').value.trim().toLowerCase()===part.desc.toLowerCase()&&r.querySelector('.p_num').value.trim()===part.num);
+    if(same){
+      const q=same.querySelector('.p_qty'); q.value=(+q.value||0)+1;
+      if(!$('laborTable').rows.length) laborRow();
+      calcTotals();
+      const msg='✅ '+part.desc+' is now quantity '+q.value+' on '+invNo()+'.';
+      $('ai_pasteStatus').textContent=msg; storeMsg(storeId,msg+' Keep clicking parts, or click Done.'); return;
+    }
+    partRow(part);
+    if(part.core) partRow({desc:'Core charge – '+part.desc,num:part.num,qty:1,price:part.core});
+    if(!$('laborTable').rows.length) laborRow();
+    calcTotals();
+    const msg='✅ Added '+part.desc+(part.price!==''?' ($'+(+part.price).toFixed(2)+')':' (no price shown, enter it on the invoice)')+(part.core?' + core charge':'')+' to '+invNo()+'.';
+    $('ai_pasteStatus').textContent=msg;
+    storeMsg(storeId,msg+' Keep clicking parts, or click Done.',{how:how});
+  }
+  // ---- Cart banner: read the whole cart and add every line, with Undo ----
+  let lastCartRows=[];
+  window.aiReceiveCart=async function(text,source,storeId){
+    if(!editorOpen) newInvoice();
+    const before=new Set([...document.querySelectorAll('#partsTable tr, #laborTable tr')]);
+    // cut off "customers also bought" / "recommended" sections that come after the cart's own lines
+    text=String(text||''); const lines=text.split('\n'), recRe=/also (bought|viewed|like|need)|frequently bought|you may (also )?(like|need)|recommended (for you|products|items|parts)|related (products|items|parts)|sponsored|similar (items|products)|complete (the|your) (job|repair)|don'?t forget/i;
+    const firstPrice=lines.findIndex(l=>/\$\s?\d[\d,]*\.\d\d/.test(l)), cut=lines.findIndex((l,i)=>i>firstPrice&&firstPrice>=0&&recRe.test(l));
+    if(cut>0) text=lines.slice(0,cut).join('\n');
+    aiReceivePaste(text,source,false); pasteRes=null;
+    storeMsg(storeId,'Reading your cart… this can take up to a minute.',{busy:true});
+    await aiReadPaste();
+    if(!pasteRes){ storeMsg(storeId,$('ai_pasteStatus').textContent||'⚠ Couldn\'t read the cart.'); return; }
+    const np=pasteRes.parts.length, nl=pasteRes.labor.length;
+    aiAddPaste();
+    lastCartRows=[...document.querySelectorAll('#partsTable tr, #laborTable tr')].filter(r=>!before.has(r));
+    storeMsg(storeId,'✅ Added '+np+' part'+(np===1?'':'s')+(nl?' and '+nl+' labor line'+(nl===1?'':'s'):'')+' from your cart to '+invNo()+'. Check the prices on the invoice.',{undo:true});
+  };
+  window.aiUndoCart=function(storeId){
+    const n=lastCartRows.filter(r=>r.isConnected&&((r.querySelector('.p_desc,.l_desc')||{}).value||'').trim()).length;
+    lastCartRows.forEach(r=>r.remove()); lastCartRows=[];
+    if(!$('laborTable').rows.length) laborRow(); if(!$('partsTable').rows.length) partRow();
+    calcTotals();
+    storeMsg(storeId,'Undone: removed '+n+' line'+(n===1?'':'s')+' from '+invNo()+'.');
   };
   // a fresh invoice clears any leftover paste
   const _newInv2=newInvoice; newInvoice=function(){ const r=_newInv2.apply(this,arguments); $('ai_paste').value=''; $('ai_pasteResult').classList.add('hidden'); $('ai_pasteStatus').textContent=''; return r; };
@@ -546,6 +649,274 @@
   const _newInv4=newInvoice; newInvoice=function(){ const r=_newInv4.apply(this,arguments); $('ai_spellResult').classList.add('hidden'); $('ai_spellStatus').textContent=''; return r; };
   const _editInv4=editInvoice; editInvoice=function(){ const r=_editInv4.apply(this,arguments); $('ai_spellResult').classList.add('hidden'); $('ai_spellStatus').textContent=''; return r; };
 
+  // ---- Labor descriptions written from the parts ----
+  // Fixed wording rules, not the AI: instant, and it only ever mentions parts that are on the invoice.
+  // A written line costs $0 until hours are entered (a normal line with no hours is a flat charge).
+  // Editing or deleting a written line makes it the user's: it is not rewritten or brought back.
+  const AL_SKIP=/\bcore\b|deposit|shipping|freight|disposal|\bfees?\b|\btax\b|discount|coupon|shop suppl|\brags?\b|towels?|gloves?|cleaner|degreaser|\bgrease\b|lubricant|penetrating|threadlock|anti-?seize|\btool\b|warranty/i;
+  // [pattern, name, system, options]  p: always plural   verb: its own sentence   full: don't share the word "brake"
+  const AL_RULES=[
+    [/distributor/i,'distributor cap and rotor','ignition'],
+    [/(parking|emergency|e-?)[ -]?brake.*shoes?/i,'parking brake shoes','brakes',{p:1,full:1}],[/(parking|emergency|e-?)[ -]?brake.*(hardware|kit|spring)/i,'parking brake hardware','brakes',{p:1,full:1}],[/(parking|emergency|e-?)[ -]?brake/i,'parking brake cable','brakes',{full:1}],
+    [/brake (hardware|clip|pin)|caliper (hardware|pin|bracket)/i,'hardware','brakes',{p:1}],
+    [/caliper/i,'caliper','brakes'],[/brake shoes?|\bshoes\b/i,'shoes','brakes',{p:1}],[/brake drums?|\bdrums?\b/i,'drums','brakes',{p:1}],
+    [/wheel cylinder/i,'wheel cylinder','brakes',{full:1}],[/master cylinder/i,'brake master cylinder','brakes',{full:1}],[/brake booster/i,'brake booster','brakes',{full:1}],
+    [/brake (hose|line)/i,'brake hose','brakes',{full:1}],
+    [/brake light|stop ?light/i,'brake light bulb','lights'],
+    [/brake fluid|\bdot ?[345]\b/i,'brake fluid','brakes',{verb:'Refilled brake system with new brake fluid.'}],
+    [/\bpads?\b/i,'pads','brakes',{p:1}],[/rotors?\b/i,'rotors','brakes',{p:1}],
+    [/(abs|wheel speed) sensor/i,'wheel speed sensor','brakes',{full:1}],
+    [/trans(mission)? filter/i,'transmission filter','trans'],[/trans(mission)? mount/i,'transmission mount','mounts'],
+    [/trans(mission)? fluid|\batf\b|\bcvt fluid|mercon|dexron/i,'transmission fluid','trans',{fluid:1}],
+    [/oil filter/i,'oil filter','oil'],[/oil pan/i,'oil pan','engine'],[/oil pump/i,'oil pump','engine'],[/oil pressure/i,'oil pressure sensor','sensors'],[/oil cooler/i,'oil cooler','engine'],[/drain plug/i,'oil drain plug','oil'],
+    [/power steering fluid/i,'power steering fluid','steering',{verb:'Refilled power steering system with new fluid.'}],
+    [/(differential|gear) (fluid|oil)|gear lube/i,'gear oil','driveline',{verb:'Refilled differential with new gear oil.'}],
+    [/transfer case fluid/i,'transfer case fluid','driveline',{verb:'Refilled transfer case with new fluid.'}],
+    [/\b\d{1,2}w-?\d{2}\b|(engine|motor) oil|dexos|synthetic (blend )?oil/i,'engine oil','oil',{fluid:1}],
+    [/coolant (temp|sensor)|temperature sensor/i,'coolant temperature sensor','cooling'],[/(coolant|overflow) (reservoir|tank|bottle)/i,'coolant reservoir','cooling'],
+    [/heater hose/i,'heater hose','cooling'],[/radiator hose/i,'radiator hose','cooling'],[/coolant hose/i,'coolant hose','cooling'],[/radiator cap/i,'radiator cap','cooling'],[/(radiator|cooling) fan|fan assembly|fan clutch/i,'cooling fan','cooling'],
+    [/heater core/i,'heater core','cooling'],[/radiator/i,'radiator','cooling'],[/water pump/i,'water pump','cooling'],[/thermostat/i,'thermostat','cooling'],
+    [/coolant|antifreeze|dex-?cool/i,'coolant','cooling',{verb:'Refilled cooling system with new coolant.'}],
+    [/cabin (air )?filter/i,'cabin air filter','filters'],[/fuel filter/i,'fuel filter','fuel'],[/air filter/i,'engine air filter','filters'],
+    [/fuel pump/i,'fuel pump','fuel'],[/injector/i,'fuel injector','fuel'],[/throttle body/i,'throttle body','fuel'],[/purge (valve|solenoid)/i,'purge valve','fuel'],
+    [/spark plug wires?|ignition wires?/i,'spark plug wires','ignition',{p:1}],[/spark plugs?|\bplugs\b/i,'spark plugs','ignition',{p:1}],[/ignition coil|coil pack|\bcoils?\b(?! ?spring)/i,'ignition coil','ignition'],
+    [/alternator/i,'alternator','charging'],[/battery (cable|terminal)/i,'battery cable','charging'],[/battery/i,'battery','charging'],[/starter/i,'starter','charging'],
+    [/tensioner/i,'belt tensioner','belts'],[/idler pulley/i,'idler pulley','belts'],[/timing (belt|chain)/i,'timing components','engine',{p:1}],[/\bbelt\b/i,'serpentine belt','belts'],
+    [/strut mount/i,'strut mount','suspension'],[/struts?\b/i,'strut','suspension'],[/shocks?\b/i,'shock absorber','suspension'],[/coil spring/i,'coil spring','suspension'],
+    [/control arm bushing/i,'control arm bushing','suspension'],[/control arm/i,'control arm','suspension'],[/ball joint/i,'ball joint','suspension'],
+    [/(sway|stabilizer) bar (link|end link)|sway link|end links?/i,'sway bar link','suspension'],[/(sway|stabilizer) bar/i,'sway bar bushing','suspension'],
+    [/hub (assembly|bearing)|wheel hub/i,'wheel hub assembly','suspension'],[/wheel bearing/i,'wheel bearing','suspension'],[/(wheel|hub|axle) seal/i,'wheel seal','suspension'],
+    [/inner tie rod/i,'inner tie rod','steering'],[/tie rod/i,'outer tie rod end','steering'],[/(steering )?rack/i,'steering rack','steering'],[/power steering pump/i,'power steering pump','steering'],
+    [/cv (axle|joint|shaft)|axle shaft|half ?shaft|\baxle\b/i,'CV axle','driveline'],[/u-?joint/i,'U-joint','driveline'],[/drive ?shaft/i,'driveshaft','driveline'],[/clutch/i,'clutch','driveline'],
+    [/(engine|motor) mount/i,'engine mount','mounts'],
+    [/catalytic|\bcat converter/i,'catalytic converter','exhaust'],[/muffler/i,'muffler','exhaust'],[/(o2|oxygen) sensor/i,'oxygen sensor','exhaust'],[/exhaust gasket/i,'exhaust gasket','exhaust'],[/exhaust pipe|tail ?pipe/i,'exhaust pipe','exhaust'],
+    [/valve cover/i,'valve cover gasket','engine'],[/head gasket/i,'head gasket','engine'],[/intake (manifold )?gasket/i,'intake manifold gasket','engine'],
+    [/a\/?c compressor/i,'A/C compressor','ac'],[/condenser/i,'A/C condenser','ac'],[/evaporator/i,'A/C evaporator','ac'],[/refrigerant|r-?134a|r-?1234yf|freon/i,'refrigerant','ac',{verb:'Recharged A/C system with refrigerant.'}],
+    [/blower motor resistor/i,'blower motor resistor','ac'],[/blower motor/i,'blower motor','ac'],
+    [/wiper (motor|transmission|linkage|arm)/i,'wiper motor','wipers',{own:1}],[/wipers?\b/i,'wiper blades','wipers',{p:1}],
+    [/headlight|headlamp/i,'headlight bulb','lights',{own:1}],[/tail ?(light|lamp)/i,'tail light','lights'],
+    [/window (motor|regulator)/i,'window regulator','body',{own:1}],[/door lock actuator/i,'door lock actuator','body'],
+    [/tpms/i,'TPMS sensor','tires'],[/\btires?\b/i,'tire','tires',{verb:n=>'Installed '+(n>1?n+' tires':'tire')+'.'}],
+    [/(crank(shaft)?) (position )?sensor/i,'crankshaft position sensor','sensors'],[/(cam(shaft)?) (position )?sensor/i,'camshaft position sensor','sensors'],[/(mass air ?flow|\bmaf\b)/i,'mass air flow sensor','sensors'],[/\bmap sensor/i,'MAP sensor','sensors']
+  ];
+  const AL_BRANDS=/\b(ac ?delco|akebono|autolite|beck\/?arnley|bosch|brembo|carquest|centric|champion|cardone|delphi|denso|dorman|duralast( gold| max| elite)?|fel-?pro|fram|gates|genuine|gmb|hella|k&n|kyb|mahle|mevotech|mobil|monroe|moog|motorcraft|motorad|napa|ngk|oem|oe|power ?stop|proline|raybestos|rain-?x|skf|standard|sylvania|timken|trw|ultra|valeo|valvoline|wagner|walker|wix|import direct|premium|professional|economy|new|reman(ufactured)?|kit)\b/gi;
+  const alJoin=a=>a.length<2?a.join(''):a.length===2?a[0]+' and '+a[1]:a.slice(0,-1).join(', ')+', and '+a[a.length-1];
+  const alPlural=s=>/(s|x|ch|sh)$/.test(s)?s+'es':/[^aeiou]y$/.test(s)?s.slice(0,-1)+'ies':s+'s';
+  function alPos(d){
+    const o=[]; const fr=/\b(front|frt)\b/i.test(d), re=/\b(rear|rr)\b/i.test(d);
+    if(fr&&!re) o.push('front'); else if(re&&!fr) o.push('rear'); else if(fr&&re) o.push('front and rear');
+    const l=/\b(left|driver'?s?( side)?|lh)\b/i.test(d), r=/\b(right|passenger'?s?( side)?|rh)\b/i.test(d);
+    if(l!==r) o.push(l?'left':'right');
+    return o.join(' ');
+  }
+  function alPart(desc,qty){
+    if(!desc||AL_SKIP.test(desc)) return null;
+    for(const [re,name,sys,opt] of AL_RULES) if(re.test(desc)){
+      const o=opt||{}; let n=name;
+      if(o.own){ // name the exact piece written on the invoice
+        if(/linkage|transmission/i.test(desc)&&sys==='wipers') n='wiper linkage'; else if(/\barm/i.test(desc)&&sys==='wipers') n='wiper arm';
+        if(sys==='lights'&&/assembly|housing/i.test(desc)) n='headlight assembly';
+        if(sys==='body'&&/motor/i.test(desc)) n=/regulator/i.test(desc)?'window motor and regulator':'window motor';
+      }
+      if(qty>1&&!o.p&&!o.fluid&&!o.verb) n=alPlural(n);
+      return {name:n,base:name,sys,re,o,pos:alPos(desc),desc,qty};
+    }
+    // not in the list: use what was typed, minus brands, part numbers and sizes
+    let n=desc.split(/\s[–-]\s/)[0].replace(/\([^)]*\)/g,' ').replace(AL_BRANDS,' ').replace(/\b(front|rear|left|right|driver'?s?|passenger'?s?|side)\b/gi,' ')
+      .split(/\s+/).filter(w=>w&&!/\d/.test(w)&&/[a-z]/i.test(w)).map(w=>/^[A-Z\/]{2,4}$/.test(w)?w:w.toLowerCase()).join(' ').replace(/[,;:.]+$/,'').trim();
+    if(n.length<3) return null;
+    return {name:qty>1&&!/s$/.test(n)?alPlural(n):n,base:n,sys:'other',o:{},pos:alPos(desc),desc,qty};
+  }
+  function alParts(desc,qty){
+    const i=alPart(desc,qty); if(!i) return [];
+    const two=i.sys==='brakes'&&!i.o.full&&(/\bpads?\b/i.test(desc)&&/rotors?\b/i.test(desc)?['pads','rotors']:/\bshoes?\b/i.test(desc)&&/\bdrums?\b/i.test(desc)?['shoes','drums']:null);
+    return two?two.map(n=>{ const r=AL_RULES.find(x=>x[1]===n); return {name:n,base:n,sys:'brakes',re:r[0],o:r[3]||{},pos:i.pos,desc,qty}; }):[i];
+  }
+  // one system's parts -> its description
+  function alSentence(sys,items){
+    const has=b=>items.some(i=>i.base===b), out=[]; let rest=items;
+    if(sys==='oil'&&has('engine oil')){
+      const d=items.find(i=>i.base==='engine oil').desc, w=(d.match(/\b\d{1,2}w-?\d{2}\b/i)||[''])[0].toUpperCase().replace(/W-?/,'W-'), syn=/full synthetic/i.test(d)?'full synthetic ':/synthetic blend/i.test(d)?'synthetic blend ':/synthetic/i.test(d)?'synthetic ':'';
+      out.push('Performed engine oil'+(has('oil filter')?' and filter':'')+' change'+(w||syn?' using '+(w?w+' ':'')+syn+'oil':'')+'.');
+      rest=items.filter(i=>i.base!=='engine oil'&&i.base!=='oil filter');
+    }
+    if(sys==='trans'&&has('transmission fluid')){ out.push('Performed transmission fluid'+(has('transmission filter')?' and filter':'')+' service.'); rest=[]; }
+    const byPos=new Map(); rest.filter(i=>!i.o.verb).forEach(i=>{ const a=byPos.get(i.pos)||[]; if(!a.some(x=>x.name===i.name)) a.push(i); byPos.set(i.pos,a); });
+    const rank=['pads','shoes','rotors','drums','caliper'], phrases=[];
+    [...byPos.entries()].sort((a,b)=>(a[0]?(/^front/.test(a[0])?0:1):2)-(b[0]?(/^front/.test(b[0])?0:1):2)).forEach(([pos,a])=>{
+      a.sort((x,y)=>(rank.indexOf(x.base)+1||9)-(rank.indexOf(y.base)+1||9)||(x.o.full?1:0)-(y.o.full?1:0));
+      const names=a.map((i,k)=>sys==='brakes'&&!i.o.full&&k===0?'brake '+i.name:i.name);
+      if(pos) phrases.push({pos,t:alJoin(names)}); else names.forEach(t=>phrases.push({pos,t}));
+    });
+    // same work front and rear reads as one phrase
+    if(phrases.length===2&&phrases[0].pos==='front'&&phrases[1].pos==='rear'&&phrases[0].t===phrases[1].t) phrases.splice(0,2,{pos:'front and rear',t:phrases[0].t});
+    if(phrases.length) out.unshift('Removed and replaced '+(phrases.length===2&&phrases.some(p=>/ and /.test(p.t))?phrases.map(p=>(p.pos?p.pos+' ':'')+p.t).join(', and '):alJoin(phrases.map(p=>(p.pos?p.pos+' ':'')+p.t)))+'.');
+    [...new Set(rest.filter(i=>i.o.verb).map(i=>typeof i.o.verb==='function'?i.o.verb(i.qty):i.o.verb))].forEach(s=>out.push(s));
+    return out.join(' ');
+  }
+  function alGroups(rows){
+    const g=new Map();
+    rows.forEach(r=>{ alParts(r.querySelector('.p_desc').value.trim(),+r.querySelector('.p_qty').value||0).forEach(i=>{ if(i.qty>0){ if(!g.has(i.sys)) g.set(i.sys,[]); g.get(i.sys).push(i); } }); });
+    return g;
+  }
+  window.aiLaborFromParts=list=>{ const g=new Map(); list.forEach(p=>alParts(p[0],p[1]||1).forEach(i=>{ if(!g.has(i.sys)) g.set(i.sys,[]); g.get(i.sys).push(i); })); return [...g].map(([s,a])=>alSentence(s,a)); };
+
+  const alLines=new Map(), alMine=new Set(); let alTimer=0;   // system -> labor row we wrote; systems the user took over
+  const alOn=()=>aiCfg().autoLabor!==false;
+  const lDesc=r=>r.querySelector('.l_desc'), lHrs=r=>r.querySelector('.l_hours');
+  function alWrite(tr,text){
+    lDesc(tr).value=text; tr.dataset.autoText=text;
+    let n=tr.querySelector('.ai-note:not(.rw-box)'); if(!n){ n=document.createElement('div'); n.className='ai-note'; tr.firstElementChild.appendChild(n); }
+    n.textContent='Written from your parts. Enter hours to charge for it.';
+  }
+  // $0 until there are hours, then this line's normal hourly rate
+  function alHold(tr,rate){ tr.dataset.heldRate=rate; }
+  function alRates(){ [...$('laborTable').rows].forEach(r=>{ if(r.dataset.heldRate===undefined) return;
+    if((+lHrs(r).value||0)>0){ if(!(+r.dataset.rate)) r.dataset.rate=r.dataset.heldRate; } else { if(+r.dataset.rate) r.dataset.heldRate=r.dataset.rate; r.dataset.rate=0; } }); }
+  function alSync(){
+    clearTimeout(alTimer); alTimer=0;
+    if(!alOn()||!editorOpen) return;
+    alLines.forEach((tr,sys)=>{ if(!tr.isConnected||lDesc(tr).value!==tr.dataset.autoText){ alLines.delete(sys); alMine.add(sys); if(tr.isConnected){ const n=tr.querySelector('.ai-note:not(.rw-box)'); if(n&&/^Written from/.test(n.textContent)) n.remove(); } } });
+    const groups=alGroups([...$('partsTable').rows].filter(r=>!r.dataset.old));
+    const typed=[...$('laborTable').rows].filter(r=>![...alLines.values()].includes(r)).map(r=>lDesc(r).value).filter(Boolean).join('\n');
+    let changed=false;
+    groups.forEach((items,sys)=>{
+      if(alMine.has(sys)) return;
+      let tr=alLines.get(sys);
+      if(!tr){
+        // the user already described this work themselves
+        if(typed&&(items.every(i=>i.re?i.re.test(typed):typed.toLowerCase().includes(i.base))||(sys==='brakes'&&/brakes?\b/i.test(typed))||(sys==='oil'&&/oil change/i.test(typed)))) return;
+        tr=[...$('laborTable').rows].find(r=>!lDesc(r).value.trim()&&document.activeElement!==lDesc(r));
+        if(!tr){ laborRow(); tr=$('laborTable').lastElementChild; }
+        alHold(tr,+tr.dataset.rate||Number(db.settings.rate)||0); alLines.set(sys,tr);
+      }
+      const t=alSentence(sys,items); if(t&&t!==tr.dataset.autoText){ alWrite(tr,t); changed=true; }
+    });
+    // the parts were taken off again: take our line off too, unless hours were entered on it
+    alLines.forEach((tr,sys)=>{ if(groups.has(sys)) return; alLines.delete(sys); if(!lHrs(tr).value) tr.remove(); else alMine.add(sys); changed=true; });
+    if(!$('laborTable').rows.length){ laborRow(); changed=true; }
+    if(changed) calcTotals();
+  }
+  const alSoon=()=>{ clearTimeout(alTimer); alTimer=setTimeout(()=>{ const a=document.activeElement; if(a&&a.classList&&a.classList.contains('p_desc')) return; alSync(); },350); };
+  const _calcAL=calcTotals; calcTotals=function(){ alRates(); const r=_calcAL.apply(this,arguments); alSoon(); return r; };
+  $('partsTable').addEventListener('focusout',e=>{ if(e.target.classList.contains('p_desc')) alSoon(); });
+  // a saved line with no hours and no rate is one of ours: typing hours later must still charge the normal rate
+  const _laborRowAL=laborRow; laborRow=function(l){ _laborRowAL.apply(this,arguments); if(l&&l.desc&&l.rate===0&&!l.hours) alHold($('laborTable').lastElementChild,Number(db.settings.rate)||0); };
+  const alReset=()=>{ clearTimeout(alTimer); alTimer=0; alLines.clear(); alMine.clear(); };
+  const _newInvAL=newInvoice; newInvoice=function(){ alReset(); const r=_newInvAL.apply(this,arguments); return r; };
+  const _editInvAL=editInvoice; editInvoice=function(){
+    alReset(); const r=_editInvAL.apply(this,arguments); clearTimeout(alTimer); alTimer=0;
+    // opening a saved invoice never changes it: only parts added from here on get described.
+    // A line we wrote before (word for word what its parts produce) keeps updating.
+    alGroups([...$('partsTable').rows]).forEach((items,sys)=>{ const t=alSentence(sys,items), tr=[...$('laborTable').rows].find(x=>lDesc(x).value===t); if(tr){ tr.dataset.autoText=t; alLines.set(sys,tr); if(tr.dataset.heldRate===undefined) alHold(tr,+tr.dataset.rate||Number(db.settings.rate)||0); } });
+    [...$('partsTable').rows].forEach(x=>{ const i=alPart(x.querySelector('.p_desc').value.trim(),1); if(!i||!alLines.has(i.sys)) if(x.querySelector('.p_desc').value.trim()) x.dataset.old='1'; });
+    return r;
+  };
+  const _saveInvAL=saveInvoice; saveInvoice=function(){ if(alTimer) alSync(); clearTimeout(alTimer); alTimer=0; return _saveInvAL.apply(this,arguments); };
+  (function(){
+    const w=document.createElement('label'); w.style.cssText='display:flex;align-items:center;gap:8px;margin:12px 0 0;font-weight:400;cursor:pointer';
+    w.innerHTML='<input type="checkbox" id="ai_autoLabor" style="width:auto;margin:0"> <span>Write labor descriptions from the parts I add</span>';
+    $('laborTable').closest('.card').appendChild(w);
+    const c=$('ai_autoLabor'); c.checked=alOn(); c.onchange=()=>{ const s=aiCfg(); s.autoLabor=c.checked; setCfg(s); if(c.checked) alSync(); };
+  })();
+
+  // ---- Reword button on each labor line: the AI suggests wording, checks keep it honest, the user decides ----
+  const RW_SHORT={'r&r':'removed and replaced','r/r':'removed and replaced',repl:'replaced',rplc:'replaced',rpl:'replaced',lf:'left front',rf:'right front',lr:'left rear',rr:'right rear',frt:'front',lh:'left',rh:'right',
+    brk:'brake',brks:'brakes',brg:'bearing',brgs:'bearings',batt:'battery',diag:'diagnosed',act:'actuator',dr:'door',assy:'assembly',alt:'alternator',eng:'engine',trans:'transmission',tranny:'transmission',
+    susp:'suspension',sw:'switch',sens:'sensor',sensr:'sensor',cond:'condenser',comp:'compressor',evap:'evaporator',mtr:'motor',wtr:'water',pmp:'pump',rad:'radiator',inst:'installed',instl:'installed',adj:'adjusted',insp:'inspected',chk:'checked','w/':'with',pwr:'power',strg:'steering',cat:'catalytic converter',hdlt:'headlight'};
+  const rwExpand=s=>s.replace(/[A-Za-z][A-Za-z&\/]*/g,w=>{ const x=RW_SHORT[w.toLowerCase()]; return x?(/^[A-Z][a-z]|^R&R/.test(w)&&s.indexOf(w)===0?x[0].toUpperCase()+x.slice(1):x):w; });
+  // things an invoice must not claim unless the line already says so
+  const RW_CLAIMS=['inspect','test','check','verif','clean','lubricat','greas','torqu','bled','bleed','align','road','drove','drive','recondition','rebuil','refurbish','resurfac','machin','adjust','calibrat','reset','flush','measur','scan','diagnos','warrant','guarant','ensur','proper','restor','optimal','safe','worn','damag','fail','fault','leak','broken','defect','new','oem','genuine','quality','certified','complete','successful','necessary','overhaul','upgrad','repair','seiz','corro','rust'];
+  // returns what is wrong with a suggestion, or '' when it only says what the line says
+  window.aiRewordProblem=function(src,out){
+    const s=src.toLowerCase(), o=out.toLowerCase(), words=o.match(/[a-z]+/g)||[], sw=s.match(/[a-z]+/g)||[];
+    if(o.length<8||/reworded|"text"/.test(o)) return 'it came back empty';
+    const add=RW_CLAIMS.find(c=>words.some(w=>c==='new'?w==='new':w.startsWith(c))&&!sw.some(w=>c==='new'?w==='new':w.startsWith(c)));
+    if(add) return 'it added "'+words.find(w=>add==='new'?w==='new':w.startsWith(add))+'"';
+    const NW=['two','three','four','five','six','seven','eight','nine','ten'], nums=x=>x.replace(/\b[a-z]+\b/g,w=>NW.includes(w)?String(NW.indexOf(w)+2):w).match(/\d+(\.\d+)?/g)||[]; const n=nums(o).find(v=>!nums(s).includes(v)); if(n) return 'it added the number '+n;
+    const lost=nums(s).find(v=>!nums(o).includes(v)); if(lost) return 'it left out '+lost;
+    for(const p of ['front','rear','left','right']){ const a=sw.includes(p), b=words.includes(p); if(a!==b) return (b?'it added "':'it left out "')+p+'"'; }
+    for(const [re,name] of AL_RULES){ const m=src.match(re); if(m&&!re.test(out)&&!(m[0].toLowerCase().match(/[a-z]{4,}/g)||['~']).every(w=>o.includes(w.replace(/s$/,'')))) return 'it left out the '+m[0].toLowerCase(); }
+    const extra=AL_RULES.find(([re])=>re.test(out)&&!re.test(src)); if(extra) return 'it added a part ('+extra[1]+')';
+    return '';
+  };
+  const RW_SYS='You reword ONE labor line on an auto repair invoice so it reads clearly and professionally to the customer. Describe only what the line already says. Never add steps, causes, results, benefits, part condition or numbers. Never call a part new, worn, rebuilt or reconditioned unless the line does. Keep every part, front/rear and left/right. Turn catalog-style part names into plain part names. Past tense, one or two short sentences. Reply with JSON only, like {"text":"..."}.';
+  const RW_SHOTS=[['Removed and replaced rear brake shoes and drums.','Replaced the rear brake shoes and drums.'],
+    ['replaced left front wheel bearing, seized to knuckle','Replaced the left front wheel bearing, which was seized to the knuckle.'],
+    ['Removed and replaced water pump. Refilled cooling system with new coolant.','Replaced the water pump and refilled the cooling system with new coolant.']];
+  window.aiRewordMessages=src=>[{role:'system',content:RW_SYS}].concat(RW_SHOTS.flatMap(x=>[{role:'user',content:x[0]},{role:'assistant',content:JSON.stringify({text:x[1]})}]),[{role:'user',content:src}]);
+  async function aiReword(tr,b){
+    const inp=lDesc(tr), was=inp.value, src=rwExpand(was.trim());
+    let box=tr.querySelector('.rw-box'); if(!box){ box=document.createElement('div'); box.className='ai-note rw-box'; tr.firstElementChild.appendChild(box); }
+    const say=t=>{ box.textContent=t; };
+    if(src.length<4) return say('Type a labor description first, then click Reword.');
+    b.disabled=true; b.textContent='…'; say('Rewording…');
+    try{
+      let text='', why='';
+      for(let i=0;i<2;i++){
+        const msgs=aiRewordMessages(src);
+        if(why) msgs.push({role:'assistant',content:JSON.stringify({text})},{role:'user',content:'Not usable: '+why+'. Reword the same line again, saying only what it says: '+src});
+        let r={}; try{ r=JSON.parse(await aiChat(msgs,true)); }catch(e){ if(!(e instanceof SyntaxError)) throw e; }
+        text=String(r.text||'').replace(/\s+/g,' ').trim(); if(text&&!/[.!?]$/.test(text)) text+='.';
+        if(text) text=text[0].toUpperCase()+text.slice(1);
+        why=aiRewordProblem(src,text); if(!why) break;
+      }
+      if(!tr.isConnected) return;
+      if(inp.value!==was) say('The line changed while the AI was working, so its wording wasn\'t used. Click Reword again.');
+      else if(why) say('Kept your wording. The AI\'s version wasn\'t accurate: '+why+'.');
+      else if(text.toLowerCase()===was.trim().toLowerCase()) say('The AI had no better wording. Yours is fine as is.');
+      else {
+        box.innerHTML='Suggested wording (edit it if you like):<textarea class="rw-text" rows="2" spellcheck="true" style="margin:4px 0 6px"></textarea><div class="row"><button type="button" class="btn small green rw-use">Use this</button><button type="button" class="btn small gray rw-keep">Keep mine</button></div>';
+        const t=box.querySelector('textarea'); t.value=text;
+        box.querySelector('.rw-use').onclick=()=>{ const v=t.value.replace(/\s+/g,' ').trim(); if(v){ inp.value=v; const n=[...tr.querySelectorAll('.ai-note')].find(x=>/^Written from/.test(x.textContent)); if(n) n.remove(); } box.remove(); calcTotals(); };
+        box.querySelector('.rw-keep').onclick=()=>box.remove();
+      }
+    }catch(e){ say('⚠ '+e.message); }
+    finally{ b.disabled=false; b.textContent='Reword'; }
+  }
+  const _laborRowRW=laborRow; laborRow=function(l){
+    _laborRowRW.apply(this,arguments); const tr=$('laborTable').lastElementChild, cell=tr.lastElementChild;
+    const b=document.createElement('button'); b.type='button'; b.className='btn small gray rw-btn'; b.textContent='Reword'; b.title='Suggest more professional wording for this line'; b.style.marginRight='4px';
+    b.onclick=()=>aiReword(tr,b); cell.prepend(b);
+  };
+
+  // ---- Work summary for invoices whose Work Performed box is blank (old ones included) ----
+  // Made fresh each time an invoice is viewed or printed. Nothing is written into the saved invoice.
+  const sumOn=()=>aiCfg().autoSummary!==false;
+  window.aiWorkSummary=function(v){
+    const labor=laborOf(v).map(l=>l.desc).filter(Boolean), g=new Map();
+    (v.parts||[]).forEach(p=>{ if(!(+p.qty>0)) return; alParts(p.desc||'',+p.qty).forEach(i=>{
+      // the labor line often says front/rear when the part doesn't
+      if(!i.pos&&i.re){ const at=[...new Set(labor.filter(d=>i.re.test(d)).map(alPos).filter(Boolean))]; if(at.length===1) i.pos=at[0]; }
+      if(!g.has(i.sys)) g.set(i.sys,[]); g.get(i.sys).push(i); }); });
+    const norm=s=>s.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim(), full=labor.filter(d=>/\.\s*$/.test(d)&&d.trim().split(/\s+/).length>3);
+    // a labor line that is already a full sentence about the same parts doesn't need repeating
+    return [...g].filter(([s,a])=>!full.some(d=>a.every(i=>i.re?i.re.test(d):norm(d).includes(norm(i.base))))).map(([s,a])=>alSentence(s,a)).filter(Boolean).join('\n');
+  };
+  const _invHTMLsum=invoiceHTML; invoiceHTML=function(id){
+    const h=_invHTMLsum.apply(this,arguments), v=db.invoices.find(x=>x.id===id);
+    if(!v||!sumOn()||(v.desc||'').trim()) return h;
+    const s=aiWorkSummary(v), i=h.indexOf('<div class="inv-section">'); if(!s||i<0) return h;
+    return h.slice(0,i)+'<div class="inv-work"><div class="inv-label">Work Performed</div><p>'+esc(s)+'</p></div>'+h.slice(i);
+  };
+  (function(){
+    const w=document.createElement('div'); w.id='ai_sumNote'; w.className='ai-note'; w.style.marginTop='6px';
+    w.innerHTML='<label style="display:flex;align-items:center;gap:8px;margin:0;font-weight:400;cursor:pointer"><input type="checkbox" id="ai_autoSum" style="width:auto;margin:0"> <span>When this box is blank, print a summary written from the parts</span></label>'+
+      '<div id="ai_sumBox" class="hidden" style="margin-top:6px"><div class="muted">This will print:</div><div id="ai_sumText" style="white-space:pre-wrap;margin:2px 0 6px"></div><button type="button" class="btn small gray" id="ai_sumUse">Put it in the box to edit</button></div>';
+    $('i_desc').insertAdjacentElement('afterend',w);
+    const show=()=>{ const s=sumOn()&&!$('i_desc').value.trim()?aiWorkSummary(readInvoice()):''; $('ai_sumText').textContent=s; $('ai_sumBox').classList.toggle('hidden',!s); };
+    const c=$('ai_autoSum'); c.checked=sumOn(); c.onchange=()=>{ const s=aiCfg(); s.autoSummary=c.checked; setCfg(s); show(); };
+    $('ai_sumUse').onclick=()=>{ $('i_desc').value=$('ai_sumText').textContent; show(); $('i_desc').focus(); };
+    $('i_desc').addEventListener('input',show);
+    const _calcSum=calcTotals; calcTotals=function(){ const r=_calcSum.apply(this,arguments); show(); return r; };
+  })();
+
+  // ---- Big PAID / UNPAID watermark behind the invoice (repeats on every printed page) ----
+  const _invHTMLwm=invoiceHTML; invoiceHTML=function(id){
+    const h=_invHTMLwm.apply(this,arguments), v=db.invoices.find(x=>x.id===id); if(!v||!h.startsWith('<div class="inv">')) return h;
+    const paid=v.status==='Paid', w=paid?'PAID':'UNPAID';
+    return '<div class="inv has-wm"><div class="inv-wm '+(paid?'paid':'unpaid')+'" aria-hidden="true"><svg viewBox="0 0 800 640"><text x="400" y="320" text-anchor="middle" dominant-baseline="central" font-family="Segoe UI,Arial,sans-serif" font-weight="800" font-size="'+(paid?250:190)+'" letter-spacing="8">'+w+'</text></svg></div>'+h.slice('<div class="inv">'.length);
+  };
   window.aiCopy=function(){ navigator.clipboard.writeText($('ai_answer').innerText); $('ai_status').textContent='Copied.'; };
 })();
 </script>
