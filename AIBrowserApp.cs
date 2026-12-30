@@ -1,5 +1,5 @@
-// Mechanic Shop AI - tabbed window: the shop app plus built-in browser tabs for parts stores.
-// Private version only. The WebView2 DLLs are embedded and unpacked to %LOCALAPPDATA%\MechanicShopAI\bin.
+﻿// Mechanic Shop AI - tabbed window: the shop app plus built-in browser tabs for parts stores.
+// The WebView2 DLLs are embedded and unpacked to %LOCALAPPDATA%\MechanicShopAI\bin.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -20,7 +20,12 @@ static class Program {
     [STAThread]
     static void Main(string[] args) {
         try {
+            if (!WaitForOldCopy(args)) return;
+#if UPDATETEST
+            Root = Environment.GetEnvironmentVariable("MECHSHOP_ROOT");
+#else
             Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MechanicShopAI");
+#endif
             Bin = Path.Combine(Root, "bin");
             Directory.CreateDirectory(Bin);
             foreach (string name in new[] { "Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll", "WebView2Loader.dll", "MechanicShopAI.html" })
@@ -38,6 +43,17 @@ static class Program {
         } catch (Exception e) {
             MessageBox.Show("Could not start Mechanic Shop AI:\n" + e.Message, "Mechanic Shop AI");
         }
+    }
+    // After an update, the old window and its browser engine must be completely closed before the saved data is opened again.
+    static bool WaitForOldCopy(string[] args) {
+        int i = Array.IndexOf(args, "--after-update"); if (i < 0) return true;
+        foreach (string a in args.Skip(i + 1).Take(2)) {
+            int id; if (!int.TryParse(a, out id)) continue;
+            try { using (var p = System.Diagnostics.Process.GetProcessById(id)) if (!p.WaitForExit(30000)) {
+                MessageBox.Show("Mechanic Shop AI was updated, but the old window is still closing.\n\nClose any other Mechanic Shop AI windows, then open the app again.", "Mechanic Shop AI"); return false; } }
+            catch (ArgumentException) { } // already gone
+        }
+        return true;
     }
     static void Unpack(string res, string path) {
         using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream(res)) {
@@ -169,6 +185,7 @@ class ShopForm : Form {
         aiBar.Visible = false; aiBar.Size = new Size(260, 16);
         aiSetupBtn.Visible = false; aiSetupBtn.Click += async (s, e) => await EnsureLocalAI(true);
         status.Items.AddRange(new ToolStripItem[] { aiLabel, aiBar, aiSetupBtn }); status.Font = new Font("Segoe UI", 9.5f);
+        BuildUpdateUi();
         Controls.Add(status);
 
         TabPage sp = new TabPage("  Shop  "); shop = new WebView2 { Dock = DockStyle.Fill }; sp.Controls.Add(shop); tabs.TabPages.Add(sp);
@@ -338,7 +355,15 @@ if(isTop){ var last=''; setInterval(function(){ if(!document.body) return; var h
         shop.CoreWebView2.NavigationCompleted += async (s, e) => {
             if (!firstShopLoad) return; firstShopLoad = false;
             await MoveOldDataIn();
-            if (selfTest) await SelfTest(); else await EnsureLocalAI(false);
+#if UPDATETEST
+            await PracticeRun();
+#else
+            if (selfTest) { await SelfTest(); return; }
+            try { await CheckAfterUpdate(); } catch { }
+            var cleaned = Task.Run(() => Updater.CleanUp());
+            var checkedUpdate = CheckForUpdate(false);
+            await EnsureLocalAI(false);
+#endif
         };
         // the ?v= stamp makes sure an updated app never shows an old cached copy of the page (saved data is unaffected)
         shop.CoreWebView2.Navigate(new Uri(Path.Combine(Program.Root, "MechanicShopAI.html")).AbsoluteUri + "?v=" + File.GetLastWriteTimeUtc(Application.ExecutablePath).Ticks);
@@ -382,6 +407,166 @@ if(isTop){ var last=''; setInterval(function(){ if(!document.body) return; var h
         };
         if (navigate) me.View.CoreWebView2.Navigate(HomeOf(me));
     }
+
+    // ---------- updates ----------
+    Panel updBar = new Panel { Dock = DockStyle.Top, Height = 46, Padding = new Padding(12, 6, 8, 6), BackColor = Color.FromArgb(226, 240, 252), Visible = false };
+    Label updText = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Font = new Font("Segoe UI", 10.5f), ForeColor = Color.FromArgb(28, 39, 51) };
+    Button updNow, updLater;
+    ToolStripDropDownButton verBtn = new ToolStripDropDownButton("Version " + Updater.Show(Updater.Current));
+    UpdateInfo update; bool updating;
+    string SkipFile { get { return Path.Combine(Program.Root, "update-skip.txt"); } }
+    string DoneFile { get { return Path.Combine(Program.Root, "update-done.txt"); } }
+
+    void BuildUpdateUi() {
+        updNow = Btn("Update now", 120, async (s, e) => await UpdateNow());
+        updNow.BackColor = Color.FromArgb(46, 125, 79); updNow.ForeColor = Color.White; updNow.Font = new Font("Segoe UI", 10f, FontStyle.Bold);
+        updLater = Btn("Later", 80, (s, e) => updBar.Visible = false);
+        FlowLayoutPanel right = new FlowLayoutPanel { Dock = DockStyle.Right, AutoSize = true, WrapContents = false, BackColor = Color.Transparent };
+        right.Controls.Add(updNow); right.Controls.Add(updLater);
+        updBar.Controls.Add(updText); updBar.Controls.Add(right); Controls.Add(updBar);
+        verBtn.DropDownItems.Add("Check for updates", null, async (s, e) => await CheckForUpdate(true));
+        ToolStripItem back = verBtn.DropDownItems.Add("Go back to the previous version…", null, async (s, e) => await GoBack());
+        verBtn.DropDownOpening += (s, e) => back.Enabled = File.Exists(Updater.PreviousFile(Program.Root));
+        status.Items.Add(verBtn);
+    }
+    async Task CheckForUpdate(bool asked) {
+        if (updating) return;
+        try {
+            update = await Task.Run(() => Updater.Check("Mechanic-Shop-AI.exe"));
+            if (update == null) { TestNote("up to date"); if (asked) Tell("You have the newest version (" + Updater.Show(Updater.Current) + ").", false); return; }
+            string skip = File.Exists(SkipFile) ? File.ReadAllText(SkipFile).Trim() : "";
+            if (!asked && skip == update.Ver.ToString()) { TestNote("skipped " + skip); return; }
+            updText.Text = "Version " + Updater.Show(update.Ver) + " of Mechanic Shop AI is available."; updBar.Visible = true;
+            TestNote("offered " + Updater.Show(update.Ver));
+        } catch (Exception e) { TestNote("check failed: " + e.Message); if (asked) Tell("Couldn't check for updates: " + e.Message, true); }
+    }
+    // true when it's safe to restart (nothing half-typed on screen, no AI download running)
+    async Task<bool> ReadyToRestart() {
+        if (setupRunning) { Tell("The free AI is still being set up. Update once that's finished.", true); return false; }
+        string open = await shop.CoreWebView2.ExecuteScriptAsync("(function(){var v=function(s){return [].some.call(document.querySelectorAll(s),function(e){return e.offsetParent&&e.value.trim();});};return v('.p_desc,.l_desc,#i_desc,#c_name');})()");
+        if (open == "true") { Tell("You have an invoice or customer open. Save it (or clear it) first, then update.", true); return false; }
+        return true;
+    }
+    // A backup made right before the program changes, kept for good. Returns the customer and invoice counts, or throws.
+    async Task<int[]> BackupBefore(string what) {
+        string js = await shop.CoreWebView2.ExecuteScriptAsync("localStorage.getItem('mechanicShopData')");
+        string json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Deserialize<string>(js);
+        if (json == null) return new[] { 0, 0 };
+        int[] n = Counts(json); if (n == null) throw new Exception("a backup of your data couldn't be made first.");
+        Directory.CreateDirectory(BackupDir);
+        string f = Path.Combine(BackupDir, "before-" + what + "-" + DateTime.Now.ToString("yyyy-MM-dd-HHmmss") + ".json");
+        File.WriteAllText(f, json, new UTF8Encoding(false));
+        if (File.ReadAllText(f, Encoding.UTF8) != json) throw new Exception("a backup of your data couldn't be made first.");
+        File.WriteAllText(DoneFile, n[0] + "|" + n[1] + "|" + f, Encoding.UTF8);
+        return n;
+    }
+    async Task UpdateNow() {
+        if (updating || update == null || !await ReadyToRestart()) return;
+        if (!AskUpdate(update)) return;
+        updating = true; updNow.Enabled = updLater.Enabled = false; tabs.Enabled = false; // nothing can be typed that the restart would lose
+        try {
+            await BackupBefore("update-" + Updater.Show(update.Ver));
+            Action<int> p = n => { try { BeginInvoke((Action)(() => updText.Text = "Downloading version " + Updater.Show(update.Ver) + "… " + n + "%")); } catch { } };
+            string file = await Task.Run(() => Updater.Download(update, Program.Root, p));
+            await Task.Run(() => Updater.Swap(file, Program.Root));
+            Restart();
+        } catch (Exception e) {
+            try { File.Delete(DoneFile); } catch { }
+            updating = false; tabs.Enabled = updNow.Enabled = updLater.Enabled = true;
+            updText.Text = "Version " + Updater.Show(update.Ver) + " of Mechanic Shop AI is available.";
+            Tell("The update didn't finish: " + e.Message + "\n\nNothing was changed, and you can keep using the app.", true);
+        }
+    }
+    async Task GoBack() {
+        string prev = Updater.PreviousFile(Program.Root); if (updating || !File.Exists(prev) || !await ReadyToRestart()) return;
+        var pi = System.Diagnostics.FileVersionInfo.GetVersionInfo(prev); string pv = pi.FileMajorPart + "." + pi.FileMinorPart;
+        if (!Confirm("Go back to version " + pv + "?\n\nYour customers and invoices stay as they are. You won't be asked to update to version " + Updater.Show(Updater.Current) + " again unless you click Check for updates.")) return;
+        updating = true; tabs.Enabled = false;
+        try {
+            await BackupBefore("going-back");
+            string copy = Path.Combine(Program.Root, "update", "back.exe"); Directory.CreateDirectory(Path.GetDirectoryName(copy)); File.Copy(prev, copy, true);
+            await Task.Run(() => Updater.Swap(copy, Program.Root)); try { File.Delete(copy); } catch { }
+            File.WriteAllText(SkipFile, Updater.Current.ToString());
+            Restart();
+        } catch (Exception e) { try { File.Delete(DoneFile); } catch { } updating = false; tabs.Enabled = true; Tell("Couldn't go back: " + e.Message + "\n\nNothing was changed.", true); }
+    }
+    // The new copy waits for this one AND its browser engine to be completely gone before it opens the saved data.
+    void Restart() {
+        uint browser = shop.CoreWebView2.BrowserProcessId;
+        System.Diagnostics.Process.Start(Application.ExecutablePath, "--after-update " + System.Diagnostics.Process.GetCurrentProcess().Id + " " + browser);
+        Close();
+    }
+    // First start after an update: make sure everything that was there before is still there.
+    async Task CheckAfterUpdate() {
+        if (!File.Exists(DoneFile)) return;
+        string[] d = File.ReadAllText(DoneFile, Encoding.UTF8).Split(new[] { '|' }, 3); File.Delete(DoneFile);
+        int c = int.Parse(d[0]), i = int.Parse(d[1]);
+        string js = await shop.CoreWebView2.ExecuteScriptAsync("localStorage.getItem('mechanicShopData')");
+        string json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Deserialize<string>(js);
+        int[] n = json == null ? new[] { 0, 0 } : Counts(json) ?? new[] { 0, 0 };
+        if (n[0] >= c && n[1] >= i) {
+            Status("Now on version " + Updater.Show(Updater.Current) + ". All " + n[0] + " customers and " + n[1] + " invoices are here.", -1);
+            TestNote("after update: " + n[0] + " customers, " + n[1] + " invoices, all here"); await Task.Delay(selfTest ? 0 : 6000); return;
+        }
+        TestNote("after update: MISSING DATA");
+        restoreAsked = true;
+        if (!Confirm("After the update, some customers or invoices are missing.\n\nRestore the backup made just before the update (" + c + " customers, " + i + " invoices)?")) return;
+        string back = File.ReadAllText(d[2], Encoding.UTF8);
+        await shop.CoreWebView2.ExecuteScriptAsync("(function(){localStorage.setItem('mechanicShopData'," + JsString(back) + ");location.reload();})()");
+        TestNote("restored");
+    }
+    bool AskUpdate(UpdateInfo u) {
+#if UPDATETEST
+        return true;
+#else
+        using (Form f = new Form { Text = "Update Mechanic Shop AI", ClientSize = new Size(540, 400), FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, StartPosition = FormStartPosition.CenterParent, Font = new Font("Segoe UI", 10f), BackColor = Color.White }) {
+            Label h = new Label { Text = "What's new in version " + Updater.Show(u.Ver), Font = new Font("Segoe UI", 13f, FontStyle.Bold), Left = 18, Top = 14, Width = 500, Height = 28 };
+            TextBox n = new TextBox { Text = u.Notes, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Left = 20, Top = 50, Width = 500, Height = 226, BackColor = Color.White, TabStop = false };
+            Label s = new Label { Text = "A backup of your customers and invoices is made first. The app then closes and opens again by itself.", ForeColor = Color.FromArgb(90, 100, 112), Left = 18, Top = 286, Width = 504, Height = 44 };
+            Button y = new Button { Text = "Update now", DialogResult = DialogResult.Yes, Left = 290, Top = 346, Width = 120, Height = 36, BackColor = Color.FromArgb(46, 125, 79), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
+            Button l = new Button { Text = "Not now", DialogResult = DialogResult.Cancel, Left = 420, Top = 346, Width = 100, Height = 36 };
+            f.Controls.AddRange(new Control[] { y, l, h, n, s }); f.CancelButton = l;
+            return f.ShowDialog(this) == DialogResult.Yes;
+        }
+#endif
+    }
+    bool Confirm(string text) {
+#if UPDATETEST
+        TestNote("asked: " + text.Replace("\n", " ")); return true;
+#else
+        return MessageBox.Show(this, text, "Mechanic Shop AI", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
+#endif
+    }
+    void Tell(string text, bool problem) {
+#if UPDATETEST
+        TestNote((problem ? "problem: " : "info: ") + text.Replace("\n", " "));
+#else
+        MessageBox.Show(this, text, "Mechanic Shop AI", MessageBoxButtons.OK, problem ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
+#endif
+    }
+    void TestNote(string s) {
+#if UPDATETEST
+        File.AppendAllText(Path.Combine(Program.Root, "test-log.txt"), "v" + Updater.Show(Updater.Current) + " " + s + "\r\n");
+#endif
+    }
+#if UPDATETEST
+    // practice run with made-up data: seed it once, note a fingerprint of the saved data, then do what MECHSHOP_DO says
+    async Task PracticeRun() {
+        string seed = Path.Combine(Program.Root, "seed.json"), todo = Path.Combine(Program.Root, "do.txt");
+        if (File.Exists(seed)) {
+            string s = File.ReadAllText(seed, Encoding.UTF8); File.Delete(seed);
+            await shop.CoreWebView2.ExecuteScriptAsync("localStorage.setItem('mechanicShopData'," + JsString(s) + ");location.reload()"); await Task.Delay(1500);
+        }
+        string js = await shop.CoreWebView2.ExecuteScriptAsync("localStorage.getItem('mechanicShopData')");
+        using (var h = System.Security.Cryptography.SHA256.Create()) TestNote("saved data fingerprint " + BitConverter.ToString(h.ComputeHash(Encoding.UTF8.GetBytes(js))).Replace("-", "").Substring(0, 16) + " length " + js.Length);
+        await CheckAfterUpdate(); await CheckForUpdate(false);
+        string act = File.Exists(todo) ? File.ReadAllText(todo).Trim() : ""; if (act != "") File.Delete(todo);
+        if (act == "typing") { await shop.CoreWebView2.ExecuteScriptAsync("newInvoice(db.customers[0].id);document.querySelector('.p_desc').value='half typed'"); await UpdateNow(); }
+        if (act == "update") { await UpdateNow(); if (updating) return; }
+        if (act == "back") { await GoBack(); if (updating) return; }
+        TestNote("end"); Close();
+    }
+#endif
 
     // ---------- one-time local AI setup: install Ollama (free, open source) and download the AI model ----------
     static string OllamaDir { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Ollama"); } }

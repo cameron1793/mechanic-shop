@@ -32,6 +32,13 @@ Windows may say "Windows protected your PC" the first time. Click **More info �
 
 On first launch, enter your business name, phone, labor rate and tax rate in **Settings & Backup**.
 
+## Updates
+From version 2.4 on, both programs check this page for a newer version when they open and ask before installing it. Versions before 2.4 can't do this, so download 2.4 once by hand.
+- Only the program file is replaced. Saved customers and invoices are not touched, and nothing about them is sent anywhere.
+- The download is checked against the one published here before it is used, and the previous version is kept.
+- The AI version also saves a backup right before updating and checks afterwards that everything is still there. To undo an update, click the version number at the bottom right and choose **Go back to the previous version**.
+- With no internet, the check is skipped. The web page version (`MechanicShop.html`) does not update itself.
+
 ## Mechanic Shop AI
 - **Free local AI.** On first launch the app offers to set up [Ollama](https://ollama.com) (free, open source) and download the AI model. Nothing you ask leaves your computer, and there is no account, key or fee. In **Settings → Local AI** you can pick **Best answers** (llama3.1:8b, 4.6 GB) or **Fast** (qwen2.5:3b, 1.8 GB).
 - **Parts store tabs.** Log in to your parts store accounts inside the app. Open a cart, quote or labor page and click **Pull to Invoice** to bring the parts and labor times onto an invoice. Add, rename or remove store tabs in **Settings → Parts Store Tabs**.
@@ -60,3 +67,5 @@ Both versions build with the C# compiler that ships with Windows (.NET Framework
 .\build-ai.ps1
 ```
 This combines `MechanicShop.html` with `ai-addon.html` and builds `Mechanic Shop AI.exe` from `AIBrowserApp.cs`.
+
+Both programs share `Updater.cs` and take their version number from `Version.cs`, which must match the release tag.
