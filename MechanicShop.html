@@ -176,20 +176,20 @@ th{font-size:11px;font-weight:700;letter-spacing:.8px;text-transform:uppercase;c
     <input type="hidden" id="c_id">
     <div class="group-label">Contact</div>
     <div class="grid">
-      <div><label>Name *</label><input id="c_name"></div>
-      <div><label>Phone</label><input id="c_phone"></div>
-      <div><label>Email</label><input id="c_email"></div>
-      <div><label>Address</label><input id="c_address"></div>
+      <div><label>Name *</label><input id="c_name" spellcheck="false"></div>
+      <div><label>Phone</label><input id="c_phone" spellcheck="false"></div>
+      <div><label>Email</label><input id="c_email" spellcheck="false"></div>
+      <div><label>Address</label><input id="c_address" spellcheck="false"></div>
     </div>
     <div class="group-label">Vehicle</div>
     <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))">
       <div><label>Year</label><input id="c_year"></div>
-      <div><label>Make</label><input id="c_make"></div>
-      <div><label>Model</label><input id="c_model"></div>
-      <div><label>License Plate</label><input id="c_plate"></div>
-      <div><label>VIN</label><input id="c_vin"></div>
+      <div><label>Make</label><input id="c_make" spellcheck="false"></div>
+      <div><label>Model</label><input id="c_model" spellcheck="false"></div>
+      <div><label>License Plate</label><input id="c_plate" spellcheck="false"></div>
+      <div><label>VIN</label><input id="c_vin" spellcheck="false"></div>
     </div>
-    <div style="margin-top:12px"><label>Notes</label><textarea id="c_notes" rows="2"></textarea></div>
+    <div style="margin-top:12px"><label>Notes</label><textarea id="c_notes" rows="2" spellcheck="true"></textarea></div>
     <div class="row" style="margin-top:14px">
       <button class="btn green" onclick="saveCustomer()">Save Customer</button>
       <button class="btn gray" onclick="clearCustomerForm()">Clear</button>
@@ -223,14 +223,14 @@ th{font-size:11px;font-weight:700;letter-spacing:.8px;text-transform:uppercase;c
     <input type="hidden" id="i_id">
     <div class="grid">
       <div style="grid-column:span 2"><label>Customer *</label><select id="i_customer" onchange="fillVehicle()"></select></div>
-      <div><label>Invoice #</label><input id="i_number"></div>
+      <div><label>Invoice #</label><input id="i_number" spellcheck="false"></div>
       <div><label>Date</label><input type="date" id="i_date"></div>
-      <div><label>Vehicle</label><input id="i_vehicle"></div>
-      <div><label>License Plate</label><input id="i_plate"></div>
-      <div><label>Mileage</label><input id="i_mileage"></div>
+      <div><label>Vehicle</label><input id="i_vehicle" spellcheck="false"></div>
+      <div><label>License Plate</label><input id="i_plate" spellcheck="false"></div>
+      <div><label>Mileage</label><input id="i_mileage" spellcheck="false"></div>
       <div><label>Status</label><select id="i_status"><option>Unpaid</option><option>Paid</option></select></div>
     </div>
-    <div style="margin-top:12px"><label>Work Performed / Description</label><textarea id="i_desc" rows="3"></textarea></div>
+    <div style="margin-top:12px"><label>Work Performed / Description</label><textarea id="i_desc" rows="3" spellcheck="true"></textarea></div>
   </div>
 
   <div class="card">
@@ -282,10 +282,10 @@ th{font-size:11px;font-weight:700;letter-spacing:.8px;text-transform:uppercase;c
     <p id="setupNote" class="hidden notice">Welcome! Enter your business name and phone number below, then click <b>Save Settings</b>. This is what prints at the top of your invoices.</p>
     <div class="group-label">Business</div>
     <div class="grid">
-      <div><label>Business Name</label><input id="s_name"></div>
-      <div><label>Phone</label><input id="s_phone"></div>
-      <div><label>Email</label><input id="s_email"></div>
-      <div><label>Address</label><input id="s_address"></div>
+      <div><label>Business Name</label><input id="s_name" spellcheck="false"></div>
+      <div><label>Phone</label><input id="s_phone" spellcheck="false"></div>
+      <div><label>Email</label><input id="s_email" spellcheck="false"></div>
+      <div><label>Address</label><input id="s_address" spellcheck="false"></div>
     </div>
     <div class="group-label">Rates</div>
     <div class="grid">
@@ -293,7 +293,7 @@ th{font-size:11px;font-weight:700;letter-spacing:.8px;text-transform:uppercase;c
       <div><label>Tax Rate (%) – e.g. 6.25</label><input type="number" step="any" min="0" id="s_tax"></div>
       <div><label>Charge tax on</label><select id="s_taxOn"><option value="parts">Parts only</option><option value="all">Whole bill (parts + labor + supplies)</option></select></div>
     </div>
-    <div style="margin-top:12px"><label>Invoice footer note</label><input id="s_footer" placeholder="Thank you for your business!"></div>
+    <div style="margin-top:12px"><label>Invoice footer note</label><input id="s_footer" spellcheck="true" placeholder="Thank you for your business!"></div>
     <button class="btn green" style="margin-top:14px" onclick="saveSettings()">Save Settings</button>
   </div>
   <div class="card">
@@ -390,7 +390,7 @@ function fillCustomerSelect(sel){ $('i_customer').innerHTML='<option value="">--
 function fillVehicle(){ const c=db.customers.find(x=>x.id===$('i_customer').value); if(c){$('i_vehicle').value=vehicleOf(c);$('i_plate').value=c.plate||'';} }
 function partRow(p={}){
   const tr=document.createElement('tr');
-  tr.innerHTML=`<td><input class="p_desc" value="${esc(p.desc)}"></td><td><input class="p_num" value="${esc(p.num)}"></td><td><input class="p_qty" type="number" min="0" step="1" value="${p.qty??1}"></td><td><input class="p_price" type="number" min="0" step="0.01" value="${p.price??''}"></td><td class="right p_total">$0.00</td><td><button class="btn small red" title="Remove">✕</button></td>`;
+  tr.innerHTML=`<td><input class="p_desc" spellcheck="true" value="${esc(p.desc)}"></td><td><input class="p_num" spellcheck="false" value="${esc(p.num)}"></td><td><input class="p_qty" type="number" min="0" step="1" value="${p.qty??1}"></td><td><input class="p_price" type="number" min="0" step="0.01" value="${p.price??''}"></td><td class="right p_total">$0.00</td><td><button class="btn small red" title="Remove">✕</button></td>`;
   tr.querySelectorAll('input').forEach(i=>i.oninput=calcTotals);
   tr.querySelector('button').onclick=()=>{tr.remove();calcTotals();};
   $('partsTable').appendChild(tr);
@@ -420,7 +420,7 @@ function laborRow(l={}){
   const tr=document.createElement('tr');
   // a saved line keeps the rate it was made with; a new line uses the rate in Settings
   tr.dataset.rate=l.rate!==undefined?(Number(l.rate)||0):(Number(db.settings.rate)||0);
-  tr.innerHTML=`<td><input class="l_desc" value="${esc(l.desc)}" placeholder="e.g. Brake job"></td><td><input class="l_hours" type="number" min="0" step="0.1" value="${l.hours||''}"></td><td class="right l_total">$0.00</td><td><button class="btn small red" title="Remove">✕</button></td>`;
+  tr.innerHTML=`<td><input class="l_desc" spellcheck="true" value="${esc(l.desc)}" placeholder="e.g. Brake job"></td><td><input class="l_hours" type="number" min="0" step="0.1" value="${l.hours||''}"></td><td class="right l_total">$0.00</td><td><button class="btn small red" title="Remove">✕</button></td>`;
   tr.querySelectorAll('input').forEach(i=>i.oninput=calcTotals);
   tr.querySelector('button').onclick=()=>{tr.remove();calcTotals();};
   $('laborTable').appendChild(tr);

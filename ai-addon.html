@@ -385,7 +385,7 @@
   // ---- Recommendations: saved with the invoice and printed on it ----
   const recWrap=document.createElement('div'); recWrap.style.marginTop='10px';
   recWrap.innerHTML='<label>Recommendations <span class="muted">(prints on the invoice; leave empty for none)</span></label>'+
-    '<textarea id="i_recs" rows="3" placeholder="e.g. - Front brakes at 3 mm, replace within 3,000 miles"></textarea>'+
+    '<textarea id="i_recs" rows="3" spellcheck="true" placeholder="e.g. - Front brakes at 3 mm, replace within 3,000 miles"></textarea>'+
     '<div class="row" style="margin-top:6px"><button class="btn small ai-btn" id="ai_recBtn" onclick="aiSuggestRecs()">Suggest recommendations</button><span id="ai_recStatus" class="muted"></span></div>'+
     '<div id="ai_recResult" class="ai-answer hidden" style="white-space:normal"></div>';
   desc.parentNode.parentNode.insertBefore(recWrap, desc.parentNode.nextSibling);
@@ -460,6 +460,91 @@
     const cur=$('i_recs').value.trim(); $('i_recs').value=(cur?cur+'\n':'')+picked.map(p=>p.startsWith('-')?p:'- '+p).join('\n');
     $('ai_recResult').classList.add('hidden'); $('ai_recStatus').textContent='✅ Added. Click Save Invoice to keep them.';
   };
+
+  // ---- Check Spelling: AI finds misspelled words; you pick which fixes to use. Names are never changed. ----
+  (function(){
+    const bar=document.querySelector('#tab-editor .actionbar')||document.querySelector('.actionbar'); if(!bar) return;
+    const sb=document.createElement('button'); sb.className='btn ai-btn'; sb.id='ai_spellBtn'; sb.textContent='Check Spelling';
+    sb.title='AI checks spelling in Work Performed, Recommendations, parts and labor. Names, plates and part numbers are left alone.'; sb.onclick=()=>aiSpell();
+    const ss=document.createElement('span'); ss.id='ai_spellStatus'; ss.className='muted';
+    const sp=bar.querySelector('.spacer'); bar.insertBefore(sb,sp); bar.insertBefore(ss,sp);
+    const box=document.createElement('div'); box.id='ai_spellResult'; box.className='ai-answer hidden'; box.style.whiteSpace='normal'; box.style.margin='0 0 10px';
+    bar.parentNode.insertBefore(box,bar);
+  })();
+  const spellFields=()=>{
+    const f=[{name:'Work Performed',el:$('i_desc')},{name:'Recommendations',el:$('i_recs')}];
+    document.querySelectorAll('#partsTable .p_desc').forEach((el,i)=>f.push({name:'Part '+(i+1),el}));
+    document.querySelectorAll('#laborTable .l_desc').forEach((el,i)=>f.push({name:'Labor '+(i+1),el}));
+    return f.filter(x=>x.el&&x.el.value.trim());
+  };
+  // words that must never be "corrected": customer names, makes/models, shop name, vehicle on this invoice
+  const protectedWords=()=>{
+    const s=new Set(), add=t=>String(t||'').toLowerCase().split(/[^a-z']+/).forEach(w=>{ if(w.length>1) s.add(w.replace(/'s$/,'')); });
+    (db.customers||[]).forEach(c=>{ add(c.name); add(c.make); add(c.model); });
+    add(db.settings&&db.settings.name); add($('i_vehicle').value);
+    return s;
+  };
+  const reEsc=s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+  const wordRe=w=>new RegExp('(^|[^A-Za-z\'])('+reEsc(w)+')(?![A-Za-z])','g');
+  const shopAbbr=new Set('repl rpl rplc r&r rr fr lf rf lr frt rh lh lt rt brk brks cust diag inst instl adj insp chk recom recomm approx qty ea assy ext eng trans tranny susp hrs pcs ok sw sens sensr cond comp evap alt pwr strg hd hdlt mtr wtr pmp thermo rad hose cv'.split(' '));
+  let spellRes=[];
+  window.aiSpell=async function(){
+    const fields=spellFields(); if(!fields.length) return alert('There is no job text to check yet. Type in Work Performed, Recommendations, parts or labor first.');
+    const st=$('ai_spellStatus'), b=$('ai_spellBtn'), box=$('ai_spellResult'); b.disabled=true; st.textContent='Checking spelling…'; box.classList.add('hidden');
+    try{
+      const input={}; fields.forEach((x,i)=>input[String(i+1)]=x.el.value);
+      // The AI sends back each text with the spelling corrected; the app then compares word by word
+      // and lists only single-word changes, so it can't sneak in rewording.
+      const out=await aiChat([
+        {role:'system',content:'Correct the spelling in each text from an auto repair invoice. Fix only misspelled words (for example transmision -> transmission). Keep every other word, people\'s names, numbers, abbreviations, punctuation and line breaks exactly the same. Do not reword. Reply with JSON only, with the same keys and the corrected texts, for example {"1":"corrected text"}.'},
+        {role:'user',content:JSON.stringify(input)}],true);
+      const fixed=JSON.parse(out)||{}, found=[];
+      const words=s=>String(s||'').match(/[A-Za-z][A-Za-z']*/g)||[];
+      fields.forEach((fld,fi)=>{
+        const a=words(fld.el.value), c=words(fixed[String(fi+1)]); if(!c.length) return;
+        // longest common subsequence of words, then pair up 1-for-1 replacements between matches
+        const n=a.length, m=c.length, L=Array.from({length:n+1},()=>new Array(m+1).fill(0));
+        for(let i=n-1;i>=0;i--) for(let j=m-1;j>=0;j--) L[i][j]=a[i].toLowerCase()===c[j].toLowerCase()?L[i+1][j+1]+1:Math.max(L[i+1][j],L[i][j+1]);
+        let i=0,j=0,ga=[],gc=[]; const flush=()=>{ if(ga.length===gc.length) ga.forEach((w,k)=>found.push({fi,wrong:w,right:gc[k]})); ga=[];gc=[]; };
+        while(i<n&&j<m){ if(a[i].toLowerCase()===c[j].toLowerCase()){ flush(); i++; j++; } else if(L[i+1][j]>=L[i][j+1]) ga.push(a[i++]); else gc.push(c[j++]); }
+        while(i<n) ga.push(a[i++]); while(j<m) gc.push(c[j++]); flush();
+      });
+      const prot=protectedWords(), seen=new Set();
+      spellRes=found.filter(x=>{
+        const fld=fields[x.fi]; if(!fld||!x.wrong||!x.right) return false;
+        if(x.wrong.toLowerCase()===x.right.toLowerCase()) return false;          // case-only change
+        if(/\d/.test(x.wrong)||/\s/.test(x.wrong)||x.wrong.length<3) return false; // codes, phrases, tiny words
+        if(Math.abs(x.wrong.length-x.right.length)>4) return false;             // a rewrite, not a spelling fix
+        if(prot.has(x.wrong.toLowerCase().replace(/'s$/,''))) return false;     // a customer / vehicle / shop name
+        if(shopAbbr.has(x.wrong.toLowerCase())) return false;                  // shop shorthand (that is Clean up wording's job)
+        if(x.wrong.length<=5&&x.right.toLowerCase().startsWith(x.wrong.toLowerCase())) return false; // an abbreviation being expanded
+        const hit=new RegExp(wordRe(x.wrong).source,'i').exec(fld.el.value); if(!hit) return false; // AI made it up
+        x.wrong=hit[2];                                                          // use the word exactly as you wrote it
+        const k=x.fi+'|'+x.wrong; if(seen.has(k)) return false; seen.add(k);
+        // a capitalized word in the middle of a sentence is probably a name: show it, but leave it unticked
+        const m=new RegExp('(^\\s*-?\\s*|[.!?\\n]\\s*-?\\s*)'+reEsc(x.wrong)+'(?![A-Za-z])').test(fld.el.value);
+        x.maybeName=/^[A-Z]/.test(x.wrong)&&!m; x.field=fld; return true;
+      });
+      if(!spellRes.length){ st.textContent='✅ No spelling mistakes found.'; b.disabled=false; return; }
+      box.innerHTML='<b>Possible spelling mistakes</b> <span class="muted">(untick anything that is spelled the way you want; names are left unticked)</span>'+
+        '<table style="margin-top:6px"><thead><tr><th style="width:30px"></th><th>Where</th><th>Written</th><th>Change to</th></tr></thead><tbody>'+
+        spellRes.map((x,i)=>'<tr><td><input type="checkbox" class="sp_pick" data-i="'+i+'"'+(x.maybeName?'':' checked')+'></td><td class="muted">'+esc(x.field.name)+'</td><td>'+esc(x.wrong)+(x.maybeName?' <span class="muted" style="font-size:12px">(may be a name)</span>':'')+'</td><td><input class="sp_right" data-i="'+i+'" value="'+esc(x.right)+'"></td></tr>').join('')+
+        '</tbody></table><div class="row" style="margin-top:8px"><button class="btn green small" onclick="aiSpellApply()">Fix checked words</button><button class="btn gray small" onclick="$(\'ai_spellResult\').classList.add(\'hidden\')">Close</button></div>';
+      box.classList.remove('hidden'); st.textContent=spellRes.length+' possible mistake'+(spellRes.length>1?'s':'')+' found';
+    }catch(e){ st.textContent='⚠ '+e.message; }
+    b.disabled=false;
+  };
+  window.aiSpellApply=function(){
+    let n=0;
+    document.querySelectorAll('#ai_spellResult .sp_pick').forEach(cb=>{
+      if(!cb.checked) return; const x=spellRes[+cb.dataset.i]; let right=document.querySelector('#ai_spellResult .sp_right[data-i="'+cb.dataset.i+'"]').value.trim(); if(!x||!right) return;
+      if(/^[A-Z]/.test(x.wrong)) right=right[0].toUpperCase()+right.slice(1);
+      x.field.el.value=x.field.el.value.replace(wordRe(x.wrong),(m,pre)=>{ n++; return pre+right; });
+    });
+    $('ai_spellResult').classList.add('hidden'); $('ai_spellStatus').textContent=n?'✅ Fixed '+n+' word'+(n>1?'s':'')+'. Click Save Invoice to keep it.':'Nothing changed.';
+  };
+  const _newInv4=newInvoice; newInvoice=function(){ const r=_newInv4.apply(this,arguments); $('ai_spellResult').classList.add('hidden'); $('ai_spellStatus').textContent=''; return r; };
+  const _editInv4=editInvoice; editInvoice=function(){ const r=_editInv4.apply(this,arguments); $('ai_spellResult').classList.add('hidden'); $('ai_spellStatus').textContent=''; return r; };
 
   window.aiCopy=function(){ navigator.clipboard.writeText($('ai_answer').innerText); $('ai_status').textContent='Copied.'; };
 })();
