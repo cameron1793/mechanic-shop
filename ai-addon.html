@@ -1,15 +1,20 @@
-<!-- ===== AI add-on: combined with MechanicShop.html by build-ai.ps1 ===== -->
+<!-- ===== AI add-on (private version only; never part of the GitHub app) ===== -->
 <style>
-.ai-btn{background:#6b4fbb!important}
+.btn.ai-btn{background:#5b45a8!important;color:#fff!important;border-color:transparent!important}
+.btn.ai-btn:hover{background:#4a3891!important}
 .ai-note{font-size:12px;color:#5b4a99;margin-top:3px}
-.ai-answer{white-space:pre-wrap;line-height:1.5;background:#f7f5ff;border:1px solid #d9d0f5;border-radius:8px;padding:14px 16px;margin-top:12px}
+.ai-answer{white-space:pre-wrap;line-height:1.5;background:#f8f6ff;border:1px solid #ddd5f5;border-radius:8px;padding:14px 16px;margin-top:12px}
+.ai-answer table th{background:#efebfb}
 .ai-chips button{margin:0 6px 6px 0}
-.ai-warn{background:#fff4d6;border:1px solid #e8c766;padding:8px 10px;border-radius:6px;font-size:13px}
+.ai-warn{background:#fff7e0;border:1px solid #ecd08a;padding:9px 12px;border-radius:8px;font-size:13px;margin:0 0 14px}
+#aiPasteCard{border-color:#ddd5f5}
+#storeList input{padding:6px 8px}
+.ai-tag{display:inline-block;font-size:10.5px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:#5b45a8;background:#efebfb;border-radius:4px;padding:2px 6px;margin-left:6px;vertical-align:2px}
 </style>
 
 <section id="tab-repair" class="hidden">
   <div class="card">
-    <h2>🤖 Repair Info (AI)</h2>
+    <h2>Repair Info <span class="ai-tag">AI</span></h2>
     <p class="ai-warn">AI answers can be wrong. Double-check torque specs, fluid capacities and anything safety-related (brakes, steering, suspension) in a service manual before relying on them.</p>
     <div class="grid">
       <div><label>Customer's car</label><select id="ai_cust" onchange="aiPickCustomer()"></select></div>
@@ -25,8 +30,8 @@
       <button class="btn small gray" onclick="aiChip('Parts and supplies needed for: ')">Parts needed</button>
     </div>
     <div class="row" style="margin-top:6px">
-      <button class="btn ai-btn" id="ai_laborBtn" onclick="aiLookup('labor')">⏱ Get Labor Times</button>
-      <button class="btn ai-btn" id="ai_fluidBtn" onclick="aiLookup('fluids')">🛢 Get Fluids</button>
+      <button class="btn ai-btn" id="ai_laborBtn" onclick="aiLookup('labor')">Get Labor Times</button>
+      <button class="btn ai-btn" id="ai_fluidBtn" onclick="aiLookup('fluids')">Get Fluids</button>
       <button class="btn ai-btn" id="ai_askBtn" onclick="aiAsk()">Ask AI</button>
       <button class="btn gray hidden" id="ai_copyBtn" onclick="aiCopy()">Copy answer</button>
       <span id="ai_status" class="muted"></span>
@@ -38,7 +43,7 @@
 </section>
 
 <div class="card" id="aiSettingsCard">
-  <h2>🤖 Local AI (free)</h2>
+  <h2>Local AI <span class="ai-tag">Free</span></h2>
   <p class="muted" style="margin-top:-6px">The AI runs on this computer with Ollama. It's free, needs no account or key, and nothing you ask leaves your computer.</p>
   <div class="grid">
     <div><label>AI model</label><select id="ai_model" onchange="aiSaveModel()"></select></div>
@@ -56,7 +61,7 @@
 </div>
 
 <div class="card" id="storeTabsCard">
-  <h2>🛒 Parts Store Tabs</h2>
+  <h2>Parts Store Tabs</h2>
   <p class="muted" style="margin-top:-6px">Each store gets its own tab at the top of the window with a Pull to Invoice button. Type a store's website and click Add Tab. The tab names itself from the site; you can rename it here.</p>
   <table><thead><tr><th>Tab name</th><th>Opens</th><th style="width:150px"></th></tr></thead><tbody id="storeList"></tbody></table>
   <div class="grid" style="margin-top:12px">
@@ -77,13 +82,13 @@
   document.querySelector('main').appendChild($('tab-repair'));
   const settings=$('tab-settings'); settings.insertBefore($('aiSettingsCard'), settings.children[1]);
   settings.insertBefore($('storeTabsCard'), $('aiSettingsCard').nextSibling);
-  const nb=document.createElement('button'); nb.dataset.tab='repair'; nb.textContent='🤖 Repair Info';
+  const nb=document.createElement('button'); nb.dataset.tab='repair'; nb.textContent='Repair Info';
   nb.onclick=()=>{ showTab('repair'); aiFillVehicles(); };
   document.querySelector('nav').insertBefore(nb, document.querySelector('nav [data-tab="settings"]'));
 
   // "Ask AI about this job" next to the work description
   const desc=$('i_desc'); const jb=document.createElement('button');
-  jb.className='btn small ai-btn'; jb.style.marginTop='6px'; jb.textContent='🤖 Ask AI about this job';
+  jb.className='btn small ai-btn'; jb.style.marginTop='6px'; jb.textContent='Ask AI about this job';
   jb.onclick=()=>{ const d=desc.value.trim();
     aiFillVehicles(); $('ai_cust').value=$('i_customer').value||'';
     $('ai_vehicle').value=$('i_vehicle').value; $('ai_mileage').value=$('i_mileage').value;
@@ -183,7 +188,7 @@
   laborRow=function(l){
     _laborRow(l);
     const tr=$('laborTable').lastElementChild;
-    const b=document.createElement('button'); b.className='btn small ai-btn'; b.textContent='🤖'; b.title='Estimate labor time with AI';
+    const b=document.createElement('button'); b.className='btn small ai-btn'; b.textContent='AI'; b.title='Estimate labor time with AI';
     b.style.marginRight='4px'; b.onclick=()=>aiEstimate(tr,b);
     tr.lastElementChild.style.whiteSpace='nowrap'; tr.lastElementChild.prepend(b);
   };
@@ -203,7 +208,7 @@
       tr.querySelector('.l_hours').value=h; calcTotals();
       note.textContent='AI estimate: '+h+' hrs'+(r.low&&r.high?' (range '+r.low+'–'+r.high+')':'')+(r.notes?' – '+r.notes:'')+' Check before quoting.';
     }catch(e){ note.textContent='⚠ '+e.message; }
-    b.disabled=false; b.textContent='🤖';
+    b.disabled=false; b.textContent='AI';
   }
 
   // ---- Repair Info tab ----
@@ -268,10 +273,10 @@
   function aiShowResult(){
     const box=$('ai_result'); let h;
     if(aiRes.kind==='labor'){
-      h='<b>⏱ Labor times</b> <span class="muted">(estimates: check before quoting; you can change hours here)</span><table style="margin-top:8px"><thead><tr><th style="width:30px"></th><th>Job</th><th style="width:90px">Hours</th><th>Notes</th></tr></thead><tbody>'+
+      h='<b>Labor times</b> <span class="muted">(estimates: check before quoting; you can change hours here)</span><table style="margin-top:8px"><thead><tr><th style="width:30px"></th><th>Job</th><th style="width:90px">Hours</th><th>Notes</th></tr></thead><tbody>'+
         aiRes.items.map((j,i)=>'<tr><td><input type="checkbox" class="ai_pick" data-i="'+i+'" checked></td><td><input class="ai_desc" data-i="'+i+'" value="'+esc(j.desc)+'"></td><td><input class="ai_hrs" data-i="'+i+'" type="number" step="0.1" min="0" value="'+j.hours+'"></td><td class="muted" style="font-size:12.5px">'+(j.low&&j.high?'Range '+esc(j.low)+'–'+esc(j.high)+' hrs. ':'')+esc(j.notes)+'</td></tr>').join('')+'</tbody></table>';
     }else{
-      h='<b>🛢 Fluids</b> <span class="muted">(check capacities in the service manual; they go on the invoice as parts lines with no price)</span><table style="margin-top:8px"><thead><tr><th style="width:30px"></th><th>Fluid</th><th>Type / spec</th><th style="width:110px">Amount</th><th>Notes</th></tr></thead><tbody>'+
+      h='<b>Fluids</b> <span class="muted">(check capacities in the service manual; they go on the invoice as parts lines with no price)</span><table style="margin-top:8px"><thead><tr><th style="width:30px"></th><th>Fluid</th><th>Type / spec</th><th style="width:110px">Amount</th><th>Notes</th></tr></thead><tbody>'+
         aiRes.items.map((f,i)=>'<tr><td><input type="checkbox" class="ai_pick" data-i="'+i+'" checked></td><td>'+esc(f.name)+'</td><td>'+esc(f.spec)+'</td><td>'+(f.capacity||'?')+' '+esc(f.unit)+'</td><td class="muted" style="font-size:12.5px">'+esc(f.notes)+'</td></tr>').join('')+'</tbody></table>';
     }
     h+='<div class="row" style="margin-top:10px"><button class="btn green" onclick="aiAddToInvoice()">'+targetLabel()+'</button>'+
@@ -322,9 +327,9 @@
   };
   // ---- Paste from parts store: copy a cart / quote / repair-info page, AI picks out parts and labor ----
   const pc=document.createElement('div'); pc.className='card'; pc.id='aiPasteCard';
-  pc.innerHTML='<h2>📋 Paste from Parts Store</h2>'+
-    '<p class="muted" style="margin-top:-6px">In the <b>NAPA PROLink</b> or <b>Autopart International</b> tab at the top, open your cart, quote or order (or a repair info page with labor times) and click <b>Pull to Invoice</b>. You can also copy any page (<b>Ctrl+A</b>, <b>Ctrl+C</b>) and paste it here. AI picks out the parts, part numbers, quantities, prices and labor times for you to check before adding.</p>'+
-    '<textarea id="ai_paste" rows="4" placeholder="Paste here (Ctrl+V)"></textarea>'+
+  pc.innerHTML='<h2>Paste from Parts Store</h2>'+
+    '<p class="sub">Click <b>Pull to Invoice</b> in a parts store tab, or paste a copied cart, quote or labor page here. AI picks out the parts, prices and labor times for you to check.</p>'+
+    '<textarea id="ai_paste" rows="2" placeholder="Paste here (Ctrl+V)"></textarea>'+
     '<div class="row" style="margin-top:8px"><button class="btn ai-btn" id="ai_pasteBtn" onclick="aiReadPaste()">Read Pasted Text</button><span id="ai_pasteStatus" class="muted"></span></div>'+
     '<div id="ai_pasteResult" class="ai-answer hidden" style="white-space:normal"></div>';
   const partsCard=$('partsTable').closest('.card'); partsCard.parentNode.insertBefore(pc, partsCard);
@@ -381,12 +386,12 @@
   const recWrap=document.createElement('div'); recWrap.style.marginTop='10px';
   recWrap.innerHTML='<label>Recommendations <span class="muted">(prints on the invoice; leave empty for none)</span></label>'+
     '<textarea id="i_recs" rows="3" placeholder="e.g. - Front brakes at 3 mm, replace within 3,000 miles"></textarea>'+
-    '<div class="row" style="margin-top:6px"><button class="btn small ai-btn" id="ai_recBtn" onclick="aiSuggestRecs()">💡 Suggest recommendations</button><span id="ai_recStatus" class="muted"></span></div>'+
+    '<div class="row" style="margin-top:6px"><button class="btn small ai-btn" id="ai_recBtn" onclick="aiSuggestRecs()">Suggest recommendations</button><span id="ai_recStatus" class="muted"></span></div>'+
     '<div id="ai_recResult" class="ai-answer hidden" style="white-space:normal"></div>';
   desc.parentNode.parentNode.insertBefore(recWrap, desc.parentNode.nextSibling);
   // "Clean up wording" next to "Ask AI about this job"
   const cb=document.createElement('button'); cb.className='btn small ai-btn'; cb.style.margin='6px 0 0 6px'; cb.id='ai_cleanBtn';
-  cb.textContent='✍️ Clean up wording'; cb.title='Turn shorthand notes into professional invoice wording'; cb.onclick=()=>aiCleanup();
+  cb.textContent='Clean up wording'; cb.title='Turn shorthand notes into professional invoice wording'; cb.onclick=()=>aiCleanup();
   desc.parentNode.appendChild(cb);
   const cs=document.createElement('span'); cs.id='ai_cleanStatus'; cs.className='muted'; cs.style.marginLeft='8px'; desc.parentNode.appendChild(cs);
   const cr=document.createElement('div'); cr.id='ai_cleanResult'; cr.className='ai-answer hidden'; cr.style.whiteSpace='normal'; desc.parentNode.appendChild(cr);
@@ -417,7 +422,7 @@
       const r=JSON.parse(out), work=String(r.work||'').trim(), recs=String(r.recommendations||'').trim();
       if(!work&&!recs) throw new Error('AI did not return any wording. Try again.');
       const box=$('ai_cleanResult');
-      box.innerHTML='<b>✍️ Suggested wording</b> <span class="muted">(edit if needed, then click Use this)</span>'+
+      box.innerHTML='<b>Suggested wording</b> <span class="muted">(edit if needed, then click Use this)</span>'+
         '<label style="margin-top:8px">Work Performed</label><textarea id="ai_cleanWork" rows="4">'+esc(work)+'</textarea>'+
         '<label style="margin-top:8px">Recommendations</label><textarea id="ai_cleanRecs" rows="2">'+esc(recs)+'</textarea>'+
         '<div class="row" style="margin-top:8px"><button class="btn green small" onclick="aiUseCleanup()">Use this</button><button class="btn gray small" onclick="$(\'ai_cleanResult\').classList.add(\'hidden\')">Keep mine</button></div>';
@@ -442,7 +447,7 @@
       const items=(JSON.parse(out).items||[]).filter(x=>x&&x.text).slice(0,5);
       if(!items.length) throw new Error('No suggestions this time. Try adding more detail about the job.');
       const box=$('ai_recResult');
-      box.innerHTML='<b>💡 Suggested recommendations</b> <span class="muted">(tick the ones you agree with; AI suggestions, use your judgment)</span><table style="margin-top:6px"><tbody>'+
+      box.innerHTML='<b>Suggested recommendations</b> <span class="muted">(tick the ones you agree with; AI suggestions, use your judgment)</span><table style="margin-top:6px"><tbody>'+
         items.map(x=>'<tr><td style="width:30px"><input type="checkbox" class="rec_pick"></td><td><input class="rec_text" value="'+esc(x.text)+'"><div class="muted" style="font-size:12px">'+esc(x.why||'')+'</div></td></tr>').join('')+
         '</tbody></table><div class="row" style="margin-top:8px"><button class="btn green small" onclick="aiAddRecs()">Add checked to Recommendations</button><button class="btn gray small" onclick="$(\'ai_recResult\').classList.add(\'hidden\')">Close</button></div>';
       box.classList.remove('hidden'); st.textContent='';
