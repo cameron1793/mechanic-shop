@@ -1,0 +1,462 @@
+<!-- ===== AI add-on: combined with MechanicShop.html by build-ai.ps1 ===== -->
+<style>
+.ai-btn{background:#6b4fbb!important}
+.ai-note{font-size:12px;color:#5b4a99;margin-top:3px}
+.ai-answer{white-space:pre-wrap;line-height:1.5;background:#f7f5ff;border:1px solid #d9d0f5;border-radius:8px;padding:14px 16px;margin-top:12px}
+.ai-chips button{margin:0 6px 6px 0}
+.ai-warn{background:#fff4d6;border:1px solid #e8c766;padding:8px 10px;border-radius:6px;font-size:13px}
+</style>
+
+<section id="tab-repair" class="hidden">
+  <div class="card">
+    <h2>🤖 Repair Info (AI)</h2>
+    <p class="ai-warn">AI answers can be wrong. Double-check torque specs, fluid capacities and anything safety-related (brakes, steering, suspension) in a service manual before relying on them.</p>
+    <div class="grid">
+      <div><label>Customer's car</label><select id="ai_cust" onchange="aiPickCustomer()"></select></div>
+      <div><label>Vehicle</label><input id="ai_vehicle" list="ai_vehList" placeholder="pick a customer or type e.g. 2014 Honda Accord 2.4L" oninput="aiVehicleTyped()"><datalist id="ai_vehList"></datalist></div>
+      <div><label>Mileage (optional)</label><input id="ai_mileage"></div>
+    </div>
+    <div style="margin-top:10px"><label>Job or question</label>
+      <textarea id="ai_question" rows="3" placeholder="e.g. Replace radiator   (for several jobs, put one per line)"></textarea></div>
+    <div class="ai-chips" style="margin-top:8px">
+      <button class="btn small gray" onclick="aiChip('Step-by-step repair procedure for: ')">Repair steps</button>
+      <button class="btn small gray" onclick="aiChip('Torque specs for: ')">Torque specs</button>
+      <button class="btn small gray" onclick="aiChip('Customer complaint / symptom: . What are the likely causes and what should I check first?')">Diagnose a symptom</button>
+      <button class="btn small gray" onclick="aiChip('Parts and supplies needed for: ')">Parts needed</button>
+    </div>
+    <div class="row" style="margin-top:6px">
+      <button class="btn ai-btn" id="ai_laborBtn" onclick="aiLookup('labor')">⏱ Get Labor Times</button>
+      <button class="btn ai-btn" id="ai_fluidBtn" onclick="aiLookup('fluids')">🛢 Get Fluids</button>
+      <button class="btn ai-btn" id="ai_askBtn" onclick="aiAsk()">Ask AI</button>
+      <button class="btn gray hidden" id="ai_copyBtn" onclick="aiCopy()">Copy answer</button>
+      <span id="ai_status" class="muted"></span>
+    </div>
+    <div class="muted" style="font-size:12.5px;margin-top:4px">Labor Times and Fluids give you a list you can put right on an invoice. Leave the box empty for Fluids to get all the main fluids for the car.</div>
+    <div id="ai_result" class="ai-answer hidden" style="white-space:normal"></div>
+    <div id="ai_answer" class="ai-answer hidden"></div>
+  </div>
+</section>
+
+<div class="card" id="aiSettingsCard">
+  <h2>🤖 Local AI (free)</h2>
+  <p class="muted" style="margin-top:-6px">The AI runs on this computer with Ollama. It's free, needs no account or key, and nothing you ask leaves your computer.</p>
+  <div class="grid">
+    <div><label>AI model</label><select id="ai_model" onchange="aiSaveModel()"></select></div>
+  </div>
+  <div id="ai_localInfo" class="muted" style="margin-top:6px"></div>
+  <div class="row" style="margin-top:12px">
+    <button class="btn green" onclick="aiCheckLocal()">Check Local AI</button>
+    <span id="ai_testStatus" class="muted"></span>
+  </div>
+  <div id="ai_dlRow" class="row hidden" style="margin-top:12px;align-items:flex-end">
+    <div><label>Download another model</label><select id="ai_dlModel" style="min-width:300px"></select></div>
+    <button class="btn gray" id="ai_pullBtn" onclick="aiPullModel()">Download</button>
+  </div>
+  <p class="muted" style="font-size:12.5px;margin-top:8px">Fast (qwen2.5:3b) answers about 2–3× quicker and is easier on the laptop, but its labor-time and fluid guesses are rougher. It's great for Pull to Invoice and Clean up wording. Best answers (llama3.1:8b) is slower but knows more. Switch any time with the AI model box above.</p>
+</div>
+
+<div class="card" id="storeTabsCard">
+  <h2>🛒 Parts Store Tabs</h2>
+  <p class="muted" style="margin-top:-6px">Each store gets its own tab at the top of the window with a Pull to Invoice button. Type a store's website and click Add Tab. The tab names itself from the site; you can rename it here.</p>
+  <table><thead><tr><th>Tab name</th><th>Opens</th><th style="width:150px"></th></tr></thead><tbody id="storeList"></tbody></table>
+  <div class="grid" style="margin-top:12px">
+    <div><label>Store website</label><input id="store_url" placeholder="e.g. oreillyauto.com" onkeydown="if(event.key==='Enter')storeAdd()"></div>
+    <div><label>Tab name <span class="muted">(optional, leave empty to auto-name)</span></label><input id="store_name" placeholder="auto" onkeydown="if(event.key==='Enter')storeAdd()"></div>
+  </div>
+  <div class="row" style="margin-top:10px"><button class="btn green" onclick="storeAdd()">+ Add Tab</button><span id="store_status" class="muted"></span></div>
+</div>
+
+<script>
+(function(){
+  // ---- AI settings live in their own storage slot, never inside db (so never in backups) ----
+  const AIKEY='mechanicShopAI';
+  window.aiCfg=()=>JSON.parse(localStorage.getItem(AIKEY)||'{}');
+  const setCfg=c=>localStorage.setItem(AIKEY,JSON.stringify(c));
+
+  // ---- put the new pieces into the app ----
+  document.querySelector('main').appendChild($('tab-repair'));
+  const settings=$('tab-settings'); settings.insertBefore($('aiSettingsCard'), settings.children[1]);
+  settings.insertBefore($('storeTabsCard'), $('aiSettingsCard').nextSibling);
+  const nb=document.createElement('button'); nb.dataset.tab='repair'; nb.textContent='🤖 Repair Info';
+  nb.onclick=()=>{ showTab('repair'); aiFillVehicles(); };
+  document.querySelector('nav').insertBefore(nb, document.querySelector('nav [data-tab="settings"]'));
+
+  // "Ask AI about this job" next to the work description
+  const desc=$('i_desc'); const jb=document.createElement('button');
+  jb.className='btn small ai-btn'; jb.style.marginTop='6px'; jb.textContent='🤖 Ask AI about this job';
+  jb.onclick=()=>{ const d=desc.value.trim();
+    aiFillVehicles(); $('ai_cust').value=$('i_customer').value||'';
+    $('ai_vehicle').value=$('i_vehicle').value; $('ai_mileage').value=$('i_mileage').value;
+    $('ai_question').value=d?('Customer complaint / work needed: '+d+'\nWhat are the likely causes, what should I check first, and what is the repair procedure?'):'';
+    showTab('repair'); aiFillVehicles(); $('ai_question').focus(); };
+  desc.parentNode.appendChild(jb);
+
+  // ChatGPT is gone: wipe any OpenAI key saved by the earlier version
+  (function(){ const c=aiCfg(); if(c.key||c.model&&/^gpt-/.test(c.model)){ delete c.key; if(/^gpt-/.test(c.model||'')) delete c.model; setCfg(c); } })();
+
+  const _load=loadSettings;
+  loadSettings=function(){ _load(); aiCheckLocal(true); };
+
+  // ---- talking to the local AI (Ollama on this computer) ----
+  // Inside the desktop app, requests go through the app itself (the page can't call Ollama directly);
+  // in a plain browser they go straight to Ollama.
+  const RECOMMENDED='llama3.1:8b';
+  const MODELS={'qwen2.5:3b':{tag:'Fast',size:'1.8 GB'},'llama3.1:8b':{tag:'Best answers',size:'4.6 GB'}};
+  const pending={};
+  const inApp=!!(window.chrome&&window.chrome.webview);
+  if(inApp) window.chrome.webview.addEventListener('message',e=>{ const m=e.data;
+    if(m&&m.kind==='stores'){ renderStores(m.list||[]); return; }
+    if(m&&m.id&&pending[m.id]){ pending[m.id](m); delete pending[m.id]; } });
+
+  // ---- Parts Store Tabs (the window's tabs are managed by the app; this is just the Settings screen for them) ----
+  const send=m=>{ if(inApp) window.chrome.webview.postMessage(m); };
+  function renderStores(list){
+    $('storeList').innerHTML=list.length?list.map(s=>'<tr><td><input class="store_nm" data-id="'+esc(s.id)+'" value="'+esc(s.name)+'" onchange="storeRename(this)"></td>'+
+      '<td class="muted" style="max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="'+esc(s.url)+'">'+esc((s.url||'').replace(/^https?:\/\//,'').split(/[?#]/)[0])+'</td>'+
+      '<td><button class="btn small red" onclick="storeRemove(\''+esc(s.id)+'\',this)">Remove</button></td></tr>').join('')
+      :'<tr><td colspan="3" class="muted">No store tabs yet.</td></tr>';
+    if(!inApp) $('store_status').textContent='Store tabs work in the Mechanic Shop AI program.';
+  }
+  window.storeAdd=function(){
+    const url=$('store_url').value.trim(); if(!url) return $('store_status').textContent='Type the store\'s website first.';
+    if(!/^(https?:\/\/)?[^\s\/]+\.[^\s\/]{2,}/i.test(url)) return $('store_status').textContent='That doesn\'t look like a web address. Try something like oreillyauto.com';
+    send({kind:'store-add',url,name:$('store_name').value.trim()});
+    $('store_url').value=''; $('store_name').value='';
+    $('store_status').textContent='✅ Tab added at the top of the window. It will name itself when the site loads; log in there once.';
+  };
+  window.storeRename=function(inp){ const n=inp.value.trim(); if(!n) return; send({kind:'store-rename',id:inp.dataset.id,name:n}); $('store_status').textContent='✅ Renamed.'; };
+  window.storeRemove=function(id,btn){
+    const name=btn.closest('tr').querySelector('.store_nm').value;
+    if(!confirm('Remove the "'+name+'" tab? You can add it back any time (you may need to log in again).')) return;
+    send({kind:'store-remove',id}); $('store_status').textContent='Removed "'+name+'".';
+  };
+  renderStores([]); send({kind:'store-list'});
+  function local(path,body,timeoutSec){
+    if(inApp) return new Promise(res=>{ const id='r'+Date.now()+Math.random().toString(36).slice(2); pending[id]=res;
+      window.chrome.webview.postMessage({kind:'ollama',id,path,body:body?JSON.stringify(body):null,timeout:timeoutSec||300}); });
+    return fetch('http://127.0.0.1:11434'+path, body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})
+      .then(async r=>({status:r.status,text:await r.text()})).catch(()=>({status:0,text:''}));
+  }
+  const NOT_RUNNING='The local AI isn\'t running. Open "Ollama" from the Start menu (it sits in the tray by the clock), then try again.';
+  async function localJSON(path,body,timeoutSec){
+    const r=await local(path,body,timeoutSec);
+    if(r.status===0) throw new Error(NOT_RUNNING);
+    let d={}; try{ d=JSON.parse(r.text); }catch(e){}
+    if(r.status===404||/not found/i.test(d.error||'')) throw new Error('That AI model isn\'t downloaded. Go to Settings → Local AI and click Download recommended model.');
+    if(r.status>=400) throw new Error('Local AI error: '+(d.error||('status '+r.status)));
+    return d;
+  }
+  window.aiChat=async function(messages,json){
+    const m=aiCfg().model;
+    if(!m){ alert('Set up the local AI first: Settings → Local AI.'); showTab('settings'); throw new Error('No local AI model chosen yet.'); }
+    const body={model:m,messages,stream:false,options:{num_ctx:8192,temperature:0.2}}; if(json) body.format='json';
+    const d=await localJSON('/api/chat',body,300);
+    return (d.message&&d.message.content)||'';
+  };
+  window.aiSaveModel=function(){ const c=aiCfg(); c.model=$('ai_model').value; setCfg(c); $('ai_testStatus').textContent=c.model?'Using '+c.model+'.':''; };
+  window.aiCheckLocal=async function(quiet){
+    const st=$('ai_testStatus'), info=$('ai_localInfo'), sel=$('ai_model'); if(!quiet) st.textContent='Checking…';
+    try{
+      const d=await localJSON('/api/tags',null,10);
+      const names=(d.models||[]).map(x=>x.name).sort();
+      const c=aiCfg(); if(!names.includes(c.model)){ c.model=names.includes(RECOMMENDED)?RECOMMENDED:(names[0]||''); setCfg(c); }
+      sel.innerHTML=names.length?names.map(n=>'<option value="'+esc(n)+'"'+(n===c.model?' selected':'')+'>'+esc(n)+(MODELS[n]?' – '+MODELS[n].tag:'')+'</option>').join(''):'<option value="">(no model downloaded yet)</option>';
+      const missing=Object.keys(MODELS).filter(n=>!names.includes(n));
+      $('ai_dlModel').innerHTML=missing.map(n=>'<option value="'+n+'">'+n+' – '+MODELS[n].tag+' ('+MODELS[n].size+')</option>').join('');
+      $('ai_dlRow').classList.toggle('hidden',!missing.length);
+      info.textContent=names.length?'✅ Local AI is running. Using '+c.model+'.':'Local AI is running, but no model is downloaded yet. Pick one below and click Download.';
+      st.textContent='';
+    }catch(e){ sel.innerHTML='<option value="">(local AI not found)</option>'; $('ai_dlRow').classList.add('hidden');
+      info.textContent='❌ '+e.message+' If Ollama isn\'t installed yet, get it free from ollama.com.'; st.textContent=''; }
+  };
+  window.aiPullModel=async function(){
+    const st=$('ai_testStatus'), b=$('ai_pullBtn'), m=$('ai_dlModel').value; if(!MODELS[m]) return;
+    b.disabled=true;
+    st.textContent='Downloading '+m+' ('+MODELS[m].size+'). This can take a few minutes; keep the app open…';
+    try{ await localJSON('/api/pull',{model:m,stream:false},3600); const c=aiCfg(); c.model=m; setCfg(c); await aiCheckLocal(true); st.textContent='✅ Downloaded. Now using '+m+'.'; }
+    catch(e){ st.textContent='❌ '+e.message; }
+    b.disabled=false;
+  };
+
+  // ---- labor time estimate button on every labor line ----
+  const _laborRow=laborRow;
+  laborRow=function(l){
+    _laborRow(l);
+    const tr=$('laborTable').lastElementChild;
+    const b=document.createElement('button'); b.className='btn small ai-btn'; b.textContent='🤖'; b.title='Estimate labor time with AI';
+    b.style.marginRight='4px'; b.onclick=()=>aiEstimate(tr,b);
+    tr.lastElementChild.style.whiteSpace='nowrap'; tr.lastElementChild.prepend(b);
+  };
+  async function aiEstimate(tr,b){
+    const job=tr.querySelector('.l_desc').value.trim();
+    if(!job) return alert('Type the labor description first (e.g. "Rear pads and rotors").');
+    const veh=$('i_vehicle').value.trim();
+    let note=tr.querySelector('.ai-note'); if(!note){ note=document.createElement('div'); note.className='ai-note'; tr.firstElementChild.appendChild(note); }
+    b.disabled=true; b.textContent='…'; note.textContent='Asking AI…';
+    try{
+      const out=await aiChat([
+        {role:'system',content:'You are an experienced automotive service writer. Estimate the labor time a professional technician would be paid for this job, the way a flat-rate labor guide would. Reply with JSON only: {"hours": number with one decimal, "low": number, "high": number, "notes": "one short sentence on what is included or a key caveat"}. If the vehicle is unknown, assume a typical passenger car and say so in notes.'},
+        {role:'user',content:'Vehicle: '+(veh||'unknown')+'\nMileage: '+($('i_mileage').value.trim()||'unknown')+'\nJob: '+job}
+      ],true);
+      const r=JSON.parse(out); const h=Math.round((Number(r.hours)||0)*10)/10;
+      if(!(h>0)) throw new Error('AI did not return a usable time.');
+      tr.querySelector('.l_hours').value=h; calcTotals();
+      note.textContent='AI estimate: '+h+' hrs'+(r.low&&r.high?' (range '+r.low+'–'+r.high+')':'')+(r.notes?' – '+r.notes:'')+' Check before quoting.';
+    }catch(e){ note.textContent='⚠ '+e.message; }
+    b.disabled=false; b.textContent='🤖';
+  }
+
+  // ---- Repair Info tab ----
+  window.aiFillVehicles=function(){
+    const v=[...new Set(db.customers.map(vehicleOf).filter(Boolean))].sort();
+    $('ai_vehList').innerHTML=v.map(x=>'<option value="'+esc(x)+'">').join('');
+    const sel=$('ai_cust'), keep=sel.value;
+    sel.innerHTML='<option value="">-- pick a customer\'s car (optional) --</option>'+db.customers.slice().sort((a,b)=>a.name.localeCompare(b.name))
+      .map(c=>'<option value="'+c.id+'">'+esc(c.name)+' – '+esc(vehicleOf(c)||'no vehicle')+(c.plate?' ('+esc(c.plate)+')':'')+'</option>').join('');
+    sel.value=db.customers.some(c=>c.id===keep)?keep:'';
+  };
+  // picking a customer fills in their car and the mileage from their latest invoice
+  window.aiPickCustomer=function(){
+    const c=db.customers.find(x=>x.id===$('ai_cust').value); if(!c) return;
+    $('ai_vehicle').value=vehicleOf(c);
+    const last=db.invoices.filter(v=>v.customerId===c.id&&v.mileage).sort((a,b)=>b.date.localeCompare(a.date))[0];
+    $('ai_mileage').value=last?last.mileage:'';
+  };
+  window.aiVehicleTyped=function(){
+    const c=db.customers.find(x=>x.id===$('ai_cust').value);
+    if(c&&$('ai_vehicle').value!==vehicleOf(c)) $('ai_cust').value='';
+  };
+
+  // ---- track whether an invoice is open in the editor (so results can go onto it) ----
+  let editorOpen=false;
+  const _newInv=newInvoice; newInvoice=function(){ const r=_newInv.apply(this,arguments); editorOpen=true; return r; };
+  const _editInv=editInvoice; editInvoice=function(){ const r=_editInv.apply(this,arguments); editorOpen=true; return r; };
+  const _saveInv=saveInvoice; saveInvoice=function(){ const ok=!!$('i_customer').value; const r=_saveInv.apply(this,arguments); if(ok) editorOpen=false; return r; };
+
+  // ---- Labor Times / Fluids lookups that can go straight onto an invoice ----
+  let aiRes=null;
+  const vehLine=()=>'Vehicle: '+($('ai_vehicle').value.trim()||'not specified')+'\nMileage: '+($('ai_mileage').value.trim()||'not specified');
+  const num=x=>{const n=parseFloat(x);return isFinite(n)?n:0;};
+  window.aiLookup=async function(kind){
+    const q=$('ai_question').value.trim();
+    if(kind==='labor'&&!q) return alert('Type the job first, e.g. "Replace radiator". For several jobs, put one per line.');
+    if(!$('ai_vehicle').value.trim()&&!confirm('No vehicle picked. The answer will be for a typical car. Continue?')) return;
+    const st=$('ai_status'), btns=['ai_laborBtn','ai_fluidBtn','ai_askBtn'].map($);
+    btns.forEach(b=>b.disabled=true); st.textContent=kind==='labor'?'Looking up labor times…':'Looking up fluids…';
+    try{
+      let out;
+      if(kind==='labor'){
+        out=await aiChat([
+          {role:'system',content:'You are an experienced automotive service writer. For each job listed, estimate the labor time a professional technician would be paid, the way a flat-rate labor guide would, for this exact vehicle and engine. Reply with JSON only: {"jobs":[{"desc":"short invoice-ready job name","hours":number with one decimal,"low":number,"high":number,"notes":"one short sentence: what is included or a key caveat"}]}. If the vehicle is not specified, assume a typical passenger car and say so in notes.'},
+          {role:'user',content:vehLine()+'\nJobs:\n'+q}],true);
+        const r=JSON.parse(out); aiRes={kind,items:(r.jobs||[]).filter(j=>j&&j.desc).map(j=>({desc:String(j.desc),hours:Math.round(num(j.hours)*10)/10,low:j.low,high:j.high,notes:j.notes||''}))};
+      }else{
+        out=await aiChat([
+          {role:'system',content:'You are a master automotive technician. List the fluids for this exact vehicle and engine with the correct type/specification and fill capacity. If a job is given, list only the fluids that job needs and the amount needed for it; otherwise list the main fluids (engine oil with filter, coolant, automatic or manual transmission, brake fluid, power steering if equipped, differential/transfer case if equipped). Reply with JSON only: {"fluids":[{"name":"e.g. Engine oil","spec":"e.g. 5W-30 dexos1 Gen 3","capacity":number,"unit":"qt, gal or L","notes":"short note, e.g. with filter, or drain-and-fill amount"}]}. Use US units where possible.'},
+          {role:'user',content:vehLine()+(q?'\nJob: '+q:'\nList the main fluids.')}],true);
+        const r=JSON.parse(out); aiRes={kind,items:(r.fluids||[]).filter(f=>f&&f.name).map(f=>({name:String(f.name),spec:f.spec||'',capacity:num(f.capacity),unit:f.unit||'',notes:f.notes||''}))};
+      }
+      if(!aiRes.items.length) throw new Error('AI did not return any results. Try wording it differently.');
+      aiShowResult(); st.textContent='';
+    }catch(e){ st.textContent='⚠ '+e.message; }
+    btns.forEach(b=>b.disabled=false);
+  };
+  function targetLabel(){
+    if(editorOpen){ const c=db.customers.find(x=>x.id===$('i_customer').value); return 'Add to open invoice #'+esc($('i_number').value)+(c?' ('+esc(c.name)+')':''); }
+    return 'Start a new invoice with these';
+  }
+  function aiShowResult(){
+    const box=$('ai_result'); let h;
+    if(aiRes.kind==='labor'){
+      h='<b>⏱ Labor times</b> <span class="muted">(estimates: check before quoting; you can change hours here)</span><table style="margin-top:8px"><thead><tr><th style="width:30px"></th><th>Job</th><th style="width:90px">Hours</th><th>Notes</th></tr></thead><tbody>'+
+        aiRes.items.map((j,i)=>'<tr><td><input type="checkbox" class="ai_pick" data-i="'+i+'" checked></td><td><input class="ai_desc" data-i="'+i+'" value="'+esc(j.desc)+'"></td><td><input class="ai_hrs" data-i="'+i+'" type="number" step="0.1" min="0" value="'+j.hours+'"></td><td class="muted" style="font-size:12.5px">'+(j.low&&j.high?'Range '+esc(j.low)+'–'+esc(j.high)+' hrs. ':'')+esc(j.notes)+'</td></tr>').join('')+'</tbody></table>';
+    }else{
+      h='<b>🛢 Fluids</b> <span class="muted">(check capacities in the service manual; they go on the invoice as parts lines with no price)</span><table style="margin-top:8px"><thead><tr><th style="width:30px"></th><th>Fluid</th><th>Type / spec</th><th style="width:110px">Amount</th><th>Notes</th></tr></thead><tbody>'+
+        aiRes.items.map((f,i)=>'<tr><td><input type="checkbox" class="ai_pick" data-i="'+i+'" checked></td><td>'+esc(f.name)+'</td><td>'+esc(f.spec)+'</td><td>'+(f.capacity||'?')+' '+esc(f.unit)+'</td><td class="muted" style="font-size:12.5px">'+esc(f.notes)+'</td></tr>').join('')+'</tbody></table>';
+    }
+    h+='<div class="row" style="margin-top:10px"><button class="btn green" onclick="aiAddToInvoice()">'+targetLabel()+'</button>'+
+       (editorOpen?' <button class="btn gray" onclick="aiAddToInvoice(true)">Start a new invoice instead</button>':'')+'</div>';
+    box.innerHTML=h; box.classList.remove('hidden');
+  }
+  // drop the blank starter rows a new invoice comes with
+  function dropBlankRows(){
+    [...$('laborTable').rows].forEach(r=>{ if(!r.querySelector('.l_desc').value.trim()&&!r.querySelector('.l_hours').value) r.remove(); });
+    [...$('partsTable').rows].forEach(r=>{ if(!r.querySelector('.p_desc').value.trim()&&!r.querySelector('.p_price').value) r.remove(); });
+  }
+  window.aiAddToInvoice=function(forceNew){
+    if(!aiRes) return;
+    const picked=[...document.querySelectorAll('#ai_result .ai_pick')].filter(c=>c.checked).map(c=>+c.dataset.i);
+    if(!picked.length) return alert('Tick at least one line to add.');
+    if(forceNew||!editorOpen){
+      const cid=$('ai_cust').value; newInvoice(cid||undefined);
+      if(!cid) $('i_vehicle').value=$('ai_vehicle').value.trim();
+      if($('ai_mileage').value.trim()) $('i_mileage').value=$('ai_mileage').value.trim();
+    }
+    dropBlankRows();
+    if(aiRes.kind==='labor'){
+      picked.forEach(i=>{ const d=document.querySelector('#ai_result .ai_desc[data-i="'+i+'"]').value.trim(), h=num(document.querySelector('#ai_result .ai_hrs[data-i="'+i+'"]').value);
+        laborRow({desc:d,hours:h}); });
+    }else{
+      picked.forEach(i=>{ const f=aiRes.items[i], bulk=/^(qt|quart|quarts|l|liter|liters|litre|litres|gal|gallon|gallons)$/i.test(f.unit.trim());
+        partRow({desc:f.name+(f.spec?' – '+f.spec:'')+(f.capacity?' ('+f.capacity+' '+f.unit+')':''), qty:bulk&&f.capacity?Math.ceil(f.capacity):1, price:''}); });
+    }
+    if(!$('laborTable').rows.length) laborRow();
+    if(!$('partsTable').rows.length) partRow();
+    calcTotals(); showTab('editor');
+  };
+  window.aiChip=function(t){ const q=$('ai_question'); q.value=t; q.focus(); const i=t.indexOf(': .'); q.setSelectionRange(i>=0?i+2:t.length,i>=0?i+2:t.length); };
+  const fmt=s=>esc(s).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/^#{1,4}\s*(.+)$/gm,'<b>$1</b>');
+  window.aiAsk=async function(){
+    const q=$('ai_question').value.trim(); if(!q) return alert('Type a question first.');
+    const st=$('ai_status'), btn=$('ai_askBtn'), ans=$('ai_answer');
+    btn.disabled=true; st.textContent='Thinking…';
+    try{
+      const out=await aiChat([
+        {role:'system',content:'You are a master ASE-certified automotive technician helping a small independent mechanic. Give practical, concise, shop-ready answers: steps, tools, specs and common gotchas. Use short headings and numbered steps. Plain text only, no tables. For torque specs, fluid capacities and other specs, give your best value and add a reminder to verify in the service manual. If you are not sure, say so.'},
+        {role:'user',content:'Vehicle: '+($('ai_vehicle').value.trim()||'not specified')+'\nMileage: '+($('ai_mileage').value.trim()||'not specified')+'\n\n'+q}
+      ]);
+      $('ai_result').classList.add('hidden');
+      ans.innerHTML=fmt(out); ans.classList.remove('hidden'); $('ai_copyBtn').classList.remove('hidden'); st.textContent='';
+    }catch(e){ st.textContent='⚠ '+e.message; }
+    btn.disabled=false;
+  };
+  // ---- Paste from parts store: copy a cart / quote / repair-info page, AI picks out parts and labor ----
+  const pc=document.createElement('div'); pc.className='card'; pc.id='aiPasteCard';
+  pc.innerHTML='<h2>📋 Paste from Parts Store</h2>'+
+    '<p class="muted" style="margin-top:-6px">In the <b>NAPA PROLink</b> or <b>Autopart International</b> tab at the top, open your cart, quote or order (or a repair info page with labor times) and click <b>Pull to Invoice</b>. You can also copy any page (<b>Ctrl+A</b>, <b>Ctrl+C</b>) and paste it here. AI picks out the parts, part numbers, quantities, prices and labor times for you to check before adding.</p>'+
+    '<textarea id="ai_paste" rows="4" placeholder="Paste here (Ctrl+V)"></textarea>'+
+    '<div class="row" style="margin-top:8px"><button class="btn ai-btn" id="ai_pasteBtn" onclick="aiReadPaste()">Read Pasted Text</button><span id="ai_pasteStatus" class="muted"></span></div>'+
+    '<div id="ai_pasteResult" class="ai-answer hidden" style="white-space:normal"></div>';
+  const partsCard=$('partsTable').closest('.card'); partsCard.parentNode.insertBefore(pc, partsCard);
+  let pasteRes=null;
+  window.aiReadPaste=async function(){
+    let txt=$('ai_paste').value.trim(); if(!txt) return alert('Paste the page text first (Ctrl+A, Ctrl+C on the parts store page, then Ctrl+V here).');
+    if(txt.length>24000) txt=txt.slice(0,24000);
+    const st=$('ai_pasteStatus'), b=$('ai_pasteBtn'); b.disabled=true; st.textContent='Reading…';
+    try{
+      const out=await aiChat([
+        {role:'system',content:'You read text a mechanic copied from an auto parts store website (a cart, quote, order, invoice or repair-information page) and pull out the line items. Reply with JSON only: {"parts":[{"desc":"part name, include brand if shown","num":"part number or empty","qty":number,"price":number}],"labor":[{"desc":"labor operation name","hours":number}]}. For price use the unit price the mechanic pays if shown (labelled your price, net, sale or similar), otherwise the list price; a plain number with no $ sign, 0 if no price is shown. Include core charges as their own part line. Labor entries come only from labor times shown in the text (e.g. repair info labor guides). Ignore navigation, ads, recommended or related products, shipping, taxes and totals. Never invent items that are not in the text; return empty lists if there are none.'},
+        {role:'user',content:txt}],true);
+      const r=JSON.parse(out), n=x=>{const v=parseFloat(String(x).replace(/[$,]/g,''));return isFinite(v)?v:0;};
+      pasteRes={parts:(r.parts||[]).filter(p=>p&&p.desc).map(p=>({desc:String(p.desc),num:String(p.num||''),qty:n(p.qty)||1,price:n(p.price)})),
+                labor:(r.labor||[]).filter(l=>l&&l.desc).map(l=>({desc:String(l.desc),hours:Math.round(n(l.hours)*10)/10}))};
+      if(!pasteRes.parts.length&&!pasteRes.labor.length) throw new Error('No parts or labor times found in that text.');
+      showPaste(); st.textContent='';
+    }catch(e){ st.textContent='⚠ '+e.message; }
+    b.disabled=false;
+  };
+  function showPaste(){
+    let h='';
+    if(pasteRes.parts.length) h+='<b>Parts</b><table style="margin-top:6px"><thead><tr><th style="width:30px"></th><th>Part</th><th style="width:15%">Part #</th><th style="width:9%">Qty</th><th style="width:13%">Price</th></tr></thead><tbody>'+
+      pasteRes.parts.map((p,i)=>'<tr><td><input type="checkbox" class="pp_pick" data-i="'+i+'" checked></td><td><input class="pp_desc" value="'+esc(p.desc)+'"></td><td><input class="pp_num" value="'+esc(p.num)+'"></td><td><input class="pp_qty" type="number" min="0" step="1" value="'+p.qty+'"></td><td><input class="pp_price" type="number" min="0" step="0.01" value="'+(p.price||'')+'"></td></tr>').join('')+'</tbody></table>';
+    if(pasteRes.labor.length) h+='<b style="display:block;margin-top:10px">Labor times</b><table style="margin-top:6px"><thead><tr><th style="width:30px"></th><th>Labor</th><th style="width:15%">Hours</th></tr></thead><tbody>'+
+      pasteRes.labor.map((l,i)=>'<tr><td><input type="checkbox" class="pl_pick" data-i="'+i+'" checked></td><td><input class="pl_desc" value="'+esc(l.desc)+'"></td><td><input class="pl_hrs" type="number" min="0" step="0.1" value="'+(l.hours||'')+'"></td></tr>').join('')+'</tbody></table>';
+    h+='<div class="row" style="margin-top:10px"><button class="btn green" onclick="aiAddPaste()">Add checked lines to this invoice</button><span class="muted">Check prices: some sites show list price, not your price.</span></div>';
+    const box=$('ai_pasteResult'); box.innerHTML=h; box.classList.remove('hidden');
+  }
+  window.aiAddPaste=function(){
+    const rows=sel=>[...document.querySelectorAll('#ai_pasteResult '+sel)].filter(c=>c.checked).map(c=>c.closest('tr'));
+    const pr=rows('.pp_pick'), lr=rows('.pl_pick'); if(!pr.length&&!lr.length) return alert('Tick at least one line to add.');
+    dropBlankRows();
+    pr.forEach(r=>partRow({desc:r.querySelector('.pp_desc').value.trim(),num:r.querySelector('.pp_num').value.trim(),qty:+r.querySelector('.pp_qty').value||1,price:r.querySelector('.pp_price').value}));
+    lr.forEach(r=>laborRow({desc:r.querySelector('.pl_desc').value.trim(),hours:+r.querySelector('.pl_hrs').value||0}));
+    if(!$('laborTable').rows.length) laborRow(); if(!$('partsTable').rows.length) partRow();
+    calcTotals(); $('ai_paste').value=''; $('ai_pasteResult').classList.add('hidden'); pasteRes=null;
+    $('ai_pasteStatus').textContent='✅ Added '+pr.length+' part'+(pr.length===1?'':'s')+' and '+lr.length+' labor line'+(lr.length===1?'':'s')+'.';
+    partsCard.scrollIntoView({behavior:'smooth'});
+  };
+  // called by the NAPA / Autopart tabs' "Pull to Invoice" button: goes onto the open invoice, or a new one
+  window.aiReceivePaste=function(text,source,autoRead){
+    if(editorOpen) showTab('editor'); else newInvoice();
+    $('ai_paste').value=String(text||'').slice(0,24000);
+    $('ai_pasteResult').classList.add('hidden');
+    $('ai_pasteStatus').textContent='Pulled the page from '+source+'.';
+    $('aiPasteCard').scrollIntoView();
+    if(autoRead) aiReadPaste();
+  };
+  // a fresh invoice clears any leftover paste
+  const _newInv2=newInvoice; newInvoice=function(){ const r=_newInv2.apply(this,arguments); $('ai_paste').value=''; $('ai_pasteResult').classList.add('hidden'); $('ai_pasteStatus').textContent=''; return r; };
+
+  // ---- Recommendations: saved with the invoice and printed on it ----
+  const recWrap=document.createElement('div'); recWrap.style.marginTop='10px';
+  recWrap.innerHTML='<label>Recommendations <span class="muted">(prints on the invoice; leave empty for none)</span></label>'+
+    '<textarea id="i_recs" rows="3" placeholder="e.g. - Front brakes at 3 mm, replace within 3,000 miles"></textarea>'+
+    '<div class="row" style="margin-top:6px"><button class="btn small ai-btn" id="ai_recBtn" onclick="aiSuggestRecs()">💡 Suggest recommendations</button><span id="ai_recStatus" class="muted"></span></div>'+
+    '<div id="ai_recResult" class="ai-answer hidden" style="white-space:normal"></div>';
+  desc.parentNode.parentNode.insertBefore(recWrap, desc.parentNode.nextSibling);
+  // "Clean up wording" next to "Ask AI about this job"
+  const cb=document.createElement('button'); cb.className='btn small ai-btn'; cb.style.margin='6px 0 0 6px'; cb.id='ai_cleanBtn';
+  cb.textContent='✍️ Clean up wording'; cb.title='Turn shorthand notes into professional invoice wording'; cb.onclick=()=>aiCleanup();
+  desc.parentNode.appendChild(cb);
+  const cs=document.createElement('span'); cs.id='ai_cleanStatus'; cs.className='muted'; cs.style.marginLeft='8px'; desc.parentNode.appendChild(cs);
+  const cr=document.createElement('div'); cr.id='ai_cleanResult'; cr.className='ai-answer hidden'; cr.style.whiteSpace='normal'; desc.parentNode.appendChild(cr);
+
+  const _readInv=readInvoice; readInvoice=function(){ const v=_readInv(); v.recs=$('i_recs').value.trim(); return v; };
+  const _editInv2=editInvoice; editInvoice=function(id){ const r=_editInv2.apply(this,arguments); const v=db.invoices.find(x=>x.id===id); $('i_recs').value=(v&&v.recs)||''; clearAiBoxes(); return r; };
+  const _newInv3=newInvoice; newInvoice=function(){ const r=_newInv3.apply(this,arguments); $('i_recs').value=''; clearAiBoxes(); return r; };
+  function clearAiBoxes(){ ['ai_cleanResult','ai_recResult'].forEach(i=>$(i).classList.add('hidden')); $('ai_cleanStatus').textContent=''; $('ai_recStatus').textContent=''; }
+  const _invHTML=invoiceHTML; invoiceHTML=function(id){
+    const h=_invHTML.apply(this,arguments), v=db.invoices.find(x=>x.id===id);
+    if(!v||!v.recs) return h;
+    const block='<div class="inv-work" style="margin-top:18px"><div class="inv-label">Recommendations</div><p>'+esc(v.recs)+'</p></div>';
+    const i=h.indexOf('<div class="inv-sign">'); return i<0?h.replace(/<\/div>\s*$/,block+'</div>'):h.slice(0,i)+block+h.slice(i);
+  };
+  const jobContext=()=>'Vehicle: '+($('i_vehicle').value.trim()||'not specified')+'\nMileage: '+($('i_mileage').value.trim()||'not specified')+
+    '\nLabor lines: '+(getLabor().map(l=>l.desc+(l.hours?' ('+l.hours+' hrs)':'')).filter(Boolean).join('; ')||'none')+
+    '\nParts: '+(getParts().map(p=>p.desc).filter(Boolean).join('; ')||'none');
+
+  // ---- Clean up wording: shorthand -> professional invoice text ----
+  window.aiCleanup=async function(){
+    const notes=$('i_desc').value.trim();
+    if(!notes) return alert('Type your notes in "Work Performed / Description" first, even in shorthand (e.g. "repl rr pads/rotors, rr brk hose cracked, cust declined").');
+    const st=$('ai_cleanStatus'), b=$('ai_cleanBtn'); b.disabled=true; st.textContent='Rewriting…';
+    try{
+      const out=await aiChat([
+        {role:'system',content:'You are a professional automotive service writer. Rewrite the mechanic\'s shorthand notes into clear, professional, customer-friendly invoice wording. Expand abbreviations (repl = replaced, R&R = removed and replaced, fr = front, rr = rear, LF/RF/LR/RR = left front/right front/left rear/right rear, w/ = with, brk = brake, cust = customer, diag = diagnosed, etc.). Keep every fact and number; never add work, parts or findings that are not in the notes. Put work that was done in "work", as short sentences or one line per item starting with "- ". Put problems found but not fixed, work the customer declined, and advice for later in "recommendations" in the same style, or "" if there are none. Reply with JSON only: {"work":"...","recommendations":"..."}'},
+        {role:'user',content:jobContext()+'\n\nMechanic\'s notes:\n'+notes}],true);
+      const r=JSON.parse(out), work=String(r.work||'').trim(), recs=String(r.recommendations||'').trim();
+      if(!work&&!recs) throw new Error('AI did not return any wording. Try again.');
+      const box=$('ai_cleanResult');
+      box.innerHTML='<b>✍️ Suggested wording</b> <span class="muted">(edit if needed, then click Use this)</span>'+
+        '<label style="margin-top:8px">Work Performed</label><textarea id="ai_cleanWork" rows="4">'+esc(work)+'</textarea>'+
+        '<label style="margin-top:8px">Recommendations</label><textarea id="ai_cleanRecs" rows="2">'+esc(recs)+'</textarea>'+
+        '<div class="row" style="margin-top:8px"><button class="btn green small" onclick="aiUseCleanup()">Use this</button><button class="btn gray small" onclick="$(\'ai_cleanResult\').classList.add(\'hidden\')">Keep mine</button></div>';
+      box.classList.remove('hidden'); st.textContent='';
+    }catch(e){ st.textContent='⚠ '+e.message; }
+    b.disabled=false;
+  };
+  window.aiUseCleanup=function(){
+    const w=$('ai_cleanWork').value.trim(), r=$('ai_cleanRecs').value.trim();
+    if(w) $('i_desc').value=w;
+    if(r){ const cur=$('i_recs').value.trim(); if(!cur.includes(r)) $('i_recs').value=cur?cur+'\n'+r:r; }
+    $('ai_cleanResult').classList.add('hidden'); $('ai_cleanStatus').textContent='✅ Wording updated. Click Save Invoice to keep it.';
+  };
+
+  // ---- Suggest recommendations for the next visit ----
+  window.aiSuggestRecs=async function(){
+    const st=$('ai_recStatus'), b=$('ai_recBtn'); b.disabled=true; st.textContent='Thinking…';
+    try{
+      const out=await aiChat([
+        {role:'system',content:'You are an honest, experienced service advisor at a small independent repair shop. Based on the vehicle, its mileage and the work just done, suggest up to 5 short recommendations for the customer\'s next visit: maintenance coming due at this mileage, related parts that are often worn when this work is done, and follow-ups for any problems mentioned. Do not repeat work that was just done, do not invent problems, and do not upsell unrelated items. Reply with JSON only: {"items":[{"text":"short recommendation exactly as it should print on the invoice","why":"short reason"}]}'},
+        {role:'user',content:jobContext()+'\nWork performed: '+($('i_desc').value.trim()||'not written yet')+'\nAlready recommended: '+($('i_recs').value.trim()||'nothing')}],true);
+      const items=(JSON.parse(out).items||[]).filter(x=>x&&x.text).slice(0,5);
+      if(!items.length) throw new Error('No suggestions this time. Try adding more detail about the job.');
+      const box=$('ai_recResult');
+      box.innerHTML='<b>💡 Suggested recommendations</b> <span class="muted">(tick the ones you agree with; AI suggestions, use your judgment)</span><table style="margin-top:6px"><tbody>'+
+        items.map(x=>'<tr><td style="width:30px"><input type="checkbox" class="rec_pick"></td><td><input class="rec_text" value="'+esc(x.text)+'"><div class="muted" style="font-size:12px">'+esc(x.why||'')+'</div></td></tr>').join('')+
+        '</tbody></table><div class="row" style="margin-top:8px"><button class="btn green small" onclick="aiAddRecs()">Add checked to Recommendations</button><button class="btn gray small" onclick="$(\'ai_recResult\').classList.add(\'hidden\')">Close</button></div>';
+      box.classList.remove('hidden'); st.textContent='';
+    }catch(e){ st.textContent='⚠ '+e.message; }
+    b.disabled=false;
+  };
+  window.aiAddRecs=function(){
+    const picked=[...document.querySelectorAll('#ai_recResult tr')].filter(t=>t.querySelector('.rec_pick').checked).map(t=>t.querySelector('.rec_text').value.trim()).filter(Boolean);
+    if(!picked.length) return alert('Tick at least one recommendation to add.');
+    const cur=$('i_recs').value.trim(); $('i_recs').value=(cur?cur+'\n':'')+picked.map(p=>p.startsWith('-')?p:'- '+p).join('\n');
+    $('ai_recResult').classList.add('hidden'); $('ai_recStatus').textContent='✅ Added. Click Save Invoice to keep them.';
+  };
+
+  window.aiCopy=function(){ navigator.clipboard.writeText($('ai_answer').innerText); $('ai_status').textContent='Copied.'; };
+})();
+</script>
+<!-- ===== end AI add-on ===== -->
